@@ -27,6 +27,7 @@ let dictionary={};
 let reportRecipient='';
 let bf511Metrics={};
 let recording=null;
+let entryConfirmation=null;
 const reportCache=new Map();
 const token=document.querySelector('#journal-auth').dataset.token;
 let pendingWrite=Promise.resolve();
@@ -84,7 +85,7 @@ function methodsFor(items, historicalRoute) {
   if (historicalRoute) active.add(historicalRoute);
   return Object.entries(routes).filter(([route])=>active.has(route));
 }
-function availableProducts(user=account()) {
+function availableProducts(user=journalAccount()) {
   return products.filter(product=>user.visible.has(product.id));
 }
 function productName(product) { return t(product.name); }
@@ -111,7 +112,12 @@ function weightMode() {
   if (owner.advancedWeightMonitor||state.review?.hasBodyComposition) return 'advanced';
   return owner.weightMonitor||state.review?.hasWeight?'standard':'';
 }
-const weightLabel=()=>weightMode()==='advanced'?'Adv. log weight':'Log weight';
+function weightEntryMode() {
+  const owner=journalAccount();
+  return owner.advancedWeightMonitor?'advanced':owner.weightMonitor?'standard':'';
+}
+const weightLabel=mode=>mode==='advanced'?'Adv. log weight':'Log weight';
+const journalEntryCaption=()=>state.review?message('Recording for {username}',{username:state.review.username}):'';
 const button = (text, action, {glyph='', variant='', attrs=''}={})=>
   `<button type="button" class="button ${variant ? 'button-'+variant : ''}" data-action="${action}" ${attrs}>${glyph?icon(glyph):''}${label(text)}</button>`;
 const iconButton = (text, action, glyph, attrs='')=>
@@ -164,7 +170,7 @@ function renderMain() {
     advancedWeight:renderAdvancedWeightMonitoring, admin:renderAdmin
   };
   const context=state.review?`<aside class="journal-review">
-    <strong>${h(message('Viewing {username} · Read only',{username:state.review.username}))}</strong>
+    <strong>${h(message('Journal for {username}',{username:state.review.username}))}</strong>
     ${button('Back to Admin','page',{attrs:'data-value="admin"'})}
   </aside>`:'';
   q('#content').innerHTML=context+views[state.page]();
@@ -200,9 +206,8 @@ function selectDateForEntry() {
 }
 
 function logWeightButton(options={}) {
-  if (state.review) return '';
-  const mode=weightMode();
-  return mode?button(weightLabel(),mode==='advanced'?'log-bf511':'weight',options):'';
+  const mode=weightEntryMode();
+  return mode?button(weightLabel(mode),'weight',options):'';
 }
 
 function renderCalendar() {
@@ -236,7 +241,7 @@ function renderCalendar() {
   const legend = Object.entries(typeLabel).filter(([kind])=>kind!=='weight'||showWeight)
     .map(([kind,text])=>`<span class="legend-item ${kind}">${icon(kind)}${label(text)}</span>`).join('');
   const description=state.review?'':t(showWeight?'See your observations, applications and weight by date.':'See your observations and applications by date.');
-  const actions=state.review?'':button('Voice note','voice',{glyph:'microphone'})+button('New entry','new',{glyph:'plus',variant:'primary'});
+  const actions=button('Voice note','voice',{glyph:'microphone'})+button('New entry','new',{glyph:'plus',variant:'primary'});
   return pageHeader('Calendar',description,actions)+
     `<div class="calendar-layout"><section class="card calendar-card" aria-label="${label('Calendar')}">
       <div class="cal-top"><h2 class="cal-title">${h(formatDay(start,{month:'long',year:'numeric'}))}</h2>
@@ -279,7 +284,7 @@ function renderDay() {
   const showWeight=!!weightMode();
   const entries=journalAccount().entries.filter(entry=>entry.date===date&&(entry.type!=='weight'||showWeight))
     .sort((a,b)=>(a.time??'').localeCompare(b.time??''));
-  const addable=!state.review&&date<=current;
+  const addable=date<=current;
   let detail=entries.length?entries.map(renderRecord).join(''):`<p class="empty small">${label('No entries for this day.')}</p>`;
   return `<section class="card day-panel" aria-label="${label('Selected day')}"><div class="day-panel-head"><div>
     <span>${label(date===current?'Today':'Selected day')}</span><h2>${h(formatDay(date,{weekday:'long',month:'short',day:'numeric'}))}</h2></div>
@@ -641,16 +646,36 @@ function checkedEntryDate(form) {
   if (date>today()) throw new Error('Choose today or an earlier date.');
   return date;
 }
+function beginJournalEntry(openForm) {
+  const review=state.review;
+  if (!review) {
+    openForm();
+    return;
+  }
+  showDialog('Confirm journal owner','',`<form id="confirm-journal-entry" class="form-stack" method="post">
+    <dl class="delivery-list">
+      <dt>${label('Signed in as')}</dt><dd>${h(account().username)}</dd>
+      <dt>${label('Save entry to')}</dt><dd><strong>${h(review.username)}</strong></dd>
+    </dl>
+    ${formFooter('Continue')}
+  </form>`);
+  entryConfirmation={review,openForm};
+}
+function confirmJournalEntry() {
+  const confirmation=entryConfirmation;
+  entryConfirmation=null;
+  if (confirmation&&state.review===confirmation.review) confirmation.openForm();
+}
 function openEntry(type='application', existing=null, note='') {
-  if (state.review) return;
+  if (state.review&&existing) return;
   const enabledMethods=methodsFor(availableProducts(),existing?.route);
   const mode=type==='application'&&enabledMethods.length===0?'note':type;
   const current=localClock();
-  const date=existing?.date??(mode==='application'?current.date:selectDateForEntry());
+  const date=existing?.date??(mode==='application'&&!state.review?current.date:selectDateForEntry());
   const time=existing?.time??current.time;
   state.entry={ type:mode, route:existing?.route??enabledMethods[0]?.[0], productId:existing?.productId??'', existing };
   const textarea=`<textarea name="note" rows="3" maxlength="2000" placeholder="${label('Add an observation in your own words')}">${h(existing?.note??note)}</textarea>`;
-  showDialog(existing?'Edit entry':'New entry','',`<form id="entry-form" class="form-stack">
+  showDialog(existing?'Edit entry':'New entry',journalEntryCaption(),`<form id="entry-form" class="form-stack">
     <div class="form-grid">
       ${dateField(date,current.date)}
       <div id="entry-time">${field('Time',`<input type="time" name="time" value="${time}" required>`)}</div>
@@ -773,14 +798,11 @@ async function saveEntry(form) {
       Object.assign(record,{mass,volume});
     }
   }
-  await write('saveEntry',record);
-  closeDialog();
-  setDate(date);
-  notify('Entry saved');
+  await saveInJournal(form,record,'Entry saved');
 }
 function openWeight(existing=null, useToday=false) {
-  if (state.review) return;
-  const mode=weightMode();
+  if (state.review&&existing) return;
+  const mode=weightEntryMode();
   if (!mode) return;
   const current=localClock().date;
   const date=existing?.date??(useToday?current:selectDateForEntry());
@@ -789,8 +811,10 @@ function openWeight(existing=null, useToday=false) {
   state.entry={type:'weight',existing,advanced,saved,loadedDate:date};
   const amount=weightTenths(saved?.amount??latestWeight()?.amount??0);
   const separator=new Intl.NumberFormat(state.lang).formatToParts(0.1).find(part=>part.type==='decimal').value;
-  showDialog(existing?'Edit entry':weightLabel(),longDate(date),`<form id="weight-form" class="form-stack">
+  const caption=[journalEntryCaption(),longDate(date)].filter(Boolean).join(' · ');
+  showDialog(existing?'Edit entry':weightLabel(mode),caption,`<form id="weight-form" class="form-stack">
     ${dateField(date,current)}
+    ${state.review?`<p class="help" id="existing-weigh-in" ${saved?'':'hidden'}>${label('Saving will update the weigh-in already recorded for this date.')}</p>`:''}
     <fieldset class="weight-picker">
       <legend>${label('Weight (kg)')}</legend>
       <div class="weight-wheels">${numberWheel('Whole kilograms','whole',{max:500,value:Math.floor(amount/10)})}
@@ -814,7 +838,7 @@ function openWeight(existing=null, useToday=false) {
   }
 }
 function latestWeight() {
-  return account().entries.filter(entry=>entry.type==='weight')
+  return weightEntries()
     .sort((a,b)=>(b.savedAt??0)-(a.savedAt??0)||b.date.localeCompare(a.date))[0];
 }
 function weightTenths(amount) {
@@ -841,6 +865,8 @@ function loadWeighIn(form, date) {
   const saved=weightEntries().find(entry=>entry.date===date);
   state.entry.loadedDate=date;
   state.entry.saved=saved;
+  const notice=q('#existing-weigh-in',form);
+  if (notice) notice.hidden=!saved;
   const weight=weightTenths(saved?.amount??latestWeight()?.amount??0);
   setWheel(q('[data-wheel="whole"]',form),Math.floor(weight/10));
   setWheel(q('[data-wheel="decimal"]',form),weight%10);
@@ -901,6 +927,7 @@ async function saveWeight(form) {
   const tenths=10*selected('whole')+selected('decimal');
   const saved=state.entry.saved;
   const data={id:saved?.id??'',type:'weight',date};
+  if (state.review&&saved) data.savedAt=saved.savedAt;
   // Send an amount only when it was entered or changed on the wheels.
   if (!saved||tenths!==weightTenths(saved.amount)) {
     if (!tenths) throw new Error('Choose a weight greater than zero.');
@@ -916,14 +943,26 @@ async function saveWeight(form) {
     }
     if (Object.keys(edits).length) data.bf511=edits;
   }
-  await write('saveEntry',data);
+  await saveInJournal(form,data,'Weigh-in saved');
+}
+async function saveInJournal(form,record,successMessage) {
+  const review=state.review;
+  if (review) {
+    await write('adminSaveEntry',{...record,target:review.id},result=>{
+      if (state.review===review) setReviewedJournal(result.journal);
+    });
+  } else {
+    await write('saveEntry',record);
+  }
+  if (!dialog.open||!form.isConnected) return;
   closeDialog();
-  setDate(date);
-  notify('Weigh-in saved');
+  setDate(record.date);
+  notify(successMessage);
 }
 function openVoice() {
-  if (state.review) return;
-  showDialog('Voice note',t('Record, upload audio, or paste dictated text. Review the transcript before saving.'),`<form id="voice-form" class="form-stack">
+  const help=t('Record, upload audio, or paste dictated text. Review the transcript before saving.');
+  const caption=[journalEntryCaption(),help].filter(Boolean).join(' · ');
+  showDialog('Voice note',caption,`<form id="voice-form" class="form-stack">
     <div class="row-actions">
       ${button('Start recording','record-voice',{glyph:'microphone'})}
       ${button('Stop recording','stop-voice',{attrs:'hidden'})}
@@ -1023,7 +1062,7 @@ function openPrivacy(firstVisit=false) {
   privacyAcknowledgementPending=firstVisit;
   showDialog('Privacy notice','',`<div class="form-stack privacy-copy">
     <p>${label('The journal stores your entries for logging observations and monitoring health and progress.')}</p>
-    <p>${label('Administrators can view your journal entries, measurements and reports.')}</p>
+    <p>${label('Administrators can view your journal and reports and add journal entries for you.')}</p>
     <p>${h(message('OpenAI can process voice recordings and entries for transcription and analysis. Weekly and monthly summaries for each account are emailed to {recipient} for progress review.',{recipient:reportRecipient}))}</p>
     <div class="dialog-foot">${button('Continue to journal','close',{variant:'primary'})}</div>
   </div>`);
@@ -1079,14 +1118,17 @@ async function openUserJournal(control) {
   try {
     const {journal}=await request('adminJournal',{target:user.id});
     if (dialog.open||!control.isConnected||accounts[state.catalogUser]?.id!==journal.id) return;
-    const measurements=journal.entries.filter(entry=>entry.type==='weight');
-    state.review={...journal,hasWeight:measurements.length>0,
-      hasBodyComposition:measurements.some(entry=>Object.keys(bf511Metrics).some(key=>entry.bf511?.[key]!=null))};
+    setReviewedJournal(journal);
     resetJournalPosition(journal.entries.at(-1)?.date??today());
     gotoPage('calendar');
   } finally {
     control.disabled=false;
   }
+}
+function setReviewedJournal(journal) {
+  const measurements=journal.entries.filter(entry=>entry.type==='weight');
+  state.review={...journal,visible:new Set(journal.visible),hasWeight:measurements.length>0,
+    hasBodyComposition:measurements.some(entry=>Object.keys(bf511Metrics).some(key=>entry.bf511?.[key]!=null))};
 }
 function openRemoveUser() {
   if (!account().admin||state.page!=='admin') return;
@@ -1240,10 +1282,9 @@ const actions={
   today:()=>setDate(today(),true),
   prev:()=>moveMonth(-1),
   next:()=>moveMonth(1),
-  new:()=>openEntry(),
-  note:()=>openEntry('note'),
-  weight:control=>openWeight(null,control.dataset.today==='true'),
-  'log-bf511':control=>openWeight(null,control.dataset.today==='true'),
+  new:()=>beginJournalEntry(openEntry),
+  note:()=>beginJournalEntry(()=>openEntry('note')),
+  weight:control=>beginJournalEntry(()=>openWeight(null,control.dataset.today==='true')),
   'edit-bf511':control=>{
     const entry=account().entries.find(record=>record.id===control.dataset.value&&record.type==='weight');
     if (entry) openWeight(entry);
@@ -1264,7 +1305,7 @@ const actions={
     if (entry?.type==='weight') openWeight(entry);
     else if (entry) openEntry(entry.type,entry);
   },
-  voice:openVoice,
+  voice:()=>beginJournalEntry(openVoice),
   'record-voice':startCapture,
   'stop-voice':()=>stopCapture(),
   email:showEmail,
@@ -1382,6 +1423,7 @@ document.addEventListener('input',event=>{
   if (['mass','volume'].includes(event.target.name)) showConcentration();
 });
 const forms={
+  'confirm-journal-entry':confirmJournalEntry,
   'entry-form':saveEntry,
   'weight-form':saveWeight,
   'voice-form':form=>{
@@ -1416,6 +1458,7 @@ document.addEventListener('submit',async event=>{
   }
 });
 dialog.addEventListener('close',()=>{
+  entryConfirmation=null;
   stopCapture(true);
   q('#change-pin-form',dialog)?.reset();
   if (privacyAcknowledgementPending) {
@@ -1456,10 +1499,10 @@ async function request(action,fields={}) {
   if (!response.ok) throw new Error(result.error??'The request could not be completed. Try again shortly.');
   return result;
 }
-function write(action,fields) {
+function write(action,fields,applyResult=result=>applyServerState(result.state)) {
   const task=pendingWrite.then(async ()=>{
     const result=await request(action,fields);
-    applyServerState(result.state);
+    applyResult(result);
     return result;
   });
   pendingWrite=task.catch(()=>{});

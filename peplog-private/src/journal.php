@@ -45,6 +45,11 @@ function publicUser(array $user, array $grants): array
     ];
 }
 
+function entrySavedAt(string $timestamp): string
+{
+    return (new DateTimeImmutable($timestamp, new DateTimeZone('UTC')))->format('Uv');
+}
+
 function entries(PDO $db, int $userId, ?string $start = null, ?string $end = null): array
 {
     $sql = 'SELECT id,payload,updated_at FROM pl_entries WHERE user_id=?';
@@ -56,7 +61,7 @@ function entries(PDO $db, int $userId, ?string $start = null, ?string $end = nul
     return array_map(static function (array $row): array {
         return decode($row['payload']) + [
             'id' => $row['id'],
-            'savedAt' => (new DateTimeImmutable($row['updated_at'], new DateTimeZone('UTC')))->format('Uv'),
+            'savedAt' => entrySavedAt($row['updated_at']),
         ];
     }, query($db, $sql . ' ORDER BY entry_date,entry_time,id', $args)->fetchAll());
 }
@@ -206,7 +211,7 @@ function updateBf511(array $saved, mixed $changes): array
     return $saved;
 }
 
-function saveJournalEntry(PDO $db, array $user, array $input): string
+function saveJournalEntry(PDO $db, array $user, array $input, bool $onBehalf = false): string
 {
     $userId = (int)$user['id'];
     $date = textValue($input, 'date', 10);
@@ -226,8 +231,14 @@ function saveJournalEntry(PDO $db, array $user, array $input): string
         throw new RequestProblem(422, 'Enter your observation.');
     }
     $existingId = textValue($input, 'id', 24);
-    return inTransaction($db, function () use ($db, $userId, $date, $type, $note, $existingId, $input, $hasBf511): string {
+    if ($onBehalf && $type !== 'weight' && $existingId !== '') {
+        throw new RequestProblem(422, 'Invalid request.');
+    }
+    return inTransaction($db, function () use ($db, $userId, $date, $type, $note, $existingId, $input, $hasBf511, $onBehalf): string {
         $monitoring = query($db, 'SELECT weight_monitor,advanced_weight_monitor FROM pl_users WHERE id=? FOR UPDATE', [$userId])->fetch();
+        if (!$monitoring) {
+            throw new RequestProblem(404, 'User not found.');
+        }
         if ($type === 'weight' && empty($monitoring['advanced_weight_monitor'])
             && ($hasBf511 || empty($monitoring['weight_monitor']))) {
             throw new RequestProblem(403, 'Access denied.');
@@ -243,7 +254,12 @@ function saveJournalEntry(PDO $db, array $user, array $input): string
             $data += applicationData($db, $userId, $input, $existing ? decode($existing['payload']) : null);
         } elseif ($type === 'weight') {
             $weightDate = $date;
-            $sameDay = query($db, 'SELECT id,payload FROM pl_entries WHERE user_id=? AND weight_date=?', [$userId, $date])->fetch();
+            $sameDay = query($db, 'SELECT id,payload,updated_at FROM pl_entries WHERE user_id=? AND weight_date=?', [$userId, $date])->fetch();
+            // Require the version the administrator saw before updating an existing measurement.
+            if ($onBehalf && ($existingId !== ($sameDay['id'] ?? '')
+                || ($sameDay && textValue($input, 'savedAt', 24) !== entrySavedAt($sameDay['updated_at'])))) {
+                throw new RequestProblem(409, 'The weigh-in has changed. Reopen this journal to load the latest entry.');
+            }
             if ($sameDay && $existingId !== '' && $existingId !== $sameDay['id']) {
                 throw new RequestProblem(409, 'A weight entry already exists for this date.');
             }

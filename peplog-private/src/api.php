@@ -70,10 +70,14 @@ try {
             manageUserAccount($db, $user, $action, $input);
             break;
         case 'adminJournal':
+        case 'adminSaveEntry':
             $owner = adminJournalOwner($db, $user, $input['target'] ?? null);
-            $journal = publicUser($owner, []) + ['entries' => journalEntries($db, (int)$owner['id'], true)];
+            $ownerId = (int)$owner['id'];
+            $result = $action === 'adminSaveEntry' ? ['id' => saveJournalEntry($db, $owner, $input, true)] : [];
+            $grants = query($db, 'SELECT product_id FROM pl_user_products WHERE user_id=?', [$ownerId])->fetchAll(PDO::FETCH_COLUMN);
+            $result['journal'] = publicUser($owner, $grants) + ['entries' => journalEntries($db, $ownerId, true)];
             $_SESSION['activity'] = time();
-            echo encode(['journal' => $journal]);
+            echo encode($result);
             exit;
         case 'report':
             $owner = array_key_exists('target', $input) ? adminJournalOwner($db, $user, $input['target']) : $user;

@@ -93,6 +93,7 @@ get "$admin" api.php > "$temp/admin-state"
 read_json "$temp/admin-state" 'foreach($d["accounts"] as $u) if($u["username"]==="ciadmin" && $u["privacyNoticeSeen"]) exit(1);'
 expect 403 "$(send "$member" "$member_token" "{\"action\":\"weightMonitor\",\"target\":$member_id,\"on\":false}")"
 expect 403 "$(send "$member" "$member_token" "{\"action\":\"adminJournal\",\"target\":$admin_id}")"
+expect 403 "$(send "$member" "$member_token" "{\"action\":\"adminSaveEntry\",\"target\":$admin_id,\"type\":\"note\",\"date\":\"2020-01-01\",\"note\":\"Fixture\"}")"
 expect 403 "$(send "$member" "$member_token" "{\"action\":\"report\",\"target\":$admin_id,\"kind\":\"weekly\",\"end\":\"2027-02-28\"}")"
 expect 403 "$(send "$member" "$member_token" "{\"action\":\"removeUser\",\"target\":$admin_id,\"confirmation\":\"ciadmin\"}")"
 expect 403 "$(send "$member" "$member_token" "{\"action\":\"setUserActive\",\"target\":$admin_id,\"active\":false}")"
@@ -128,6 +129,7 @@ read_json "$temp/response" '$u=$d["journal"]; $w=array_values(array_filter($u["e
     if($u["username"]!=="cimember" || $u["advancedWeightMonitor"] || isset($u["pin_hash"])
         || count($u["entries"])!==2 || $w["type"]!=="weight" || $w["bf511"]["skeletalMuscle"]!==34.7) exit(1);'
 expect 404 "$(send "$admin" "$token" "{\"action\":\"saveEntry\",\"target\":$member_id,\"id\":\"$weight_id\",\"type\":\"note\",\"date\":\"2020-01-01\",\"note\":\"Cannot edit another user’s journal\"}")"
+expect 403 "$(send "$admin" "$token" "{\"action\":\"adminSaveEntry\",\"target\":$member_id,\"type\":\"weight\",\"date\":\"2020-01-02\",\"amount\":76}")"
 expect 403 "$(send "$member" "$member_token" '{"action":"saveEntry","type":"weight","date":"2020-01-01","amount":75.45}')"
 expect 200 "$(send "$admin" "$token" "{\"action\":\"advancedWeightMonitor\",\"target\":$member_id,\"on\":true}")"
 monitoring_modes false true
@@ -202,6 +204,27 @@ login "$member" cimember 68120539 "$temp/patient"
 get "$member" api.php > "$temp/reactivated"
 read_json "$temp/reactivated" '$before=json_decode(file_get_contents(dirname($argv[1])."/active-state"),true);
     if($d["accounts"]!==$before["accounts"]) exit(1);'
+member_save() {
+    send "$admin" "$1" "{\"action\":\"adminSaveEntry\",\"target\":$member_id,$2}"
+}
+expect 403 "$(member_save bad '"type":"note","date":"2020-01-02","note":"Admin fixture"')"
+expect 200 "$(member_save "$token" '"type":"note","date":"2020-01-02","note":"Admin fixture"')"
+note_id="$(read_json "$temp/response" 'echo $d["id"];')"
+read_json "$temp/response" 'if($d["journal"]["username"]!=="cimember" || $d["journal"]["visible"]!==["bpc-pen"]) exit(1);'
+expect 422 "$(member_save "$token" '"type":"application","date":"2020-01-02","time":"08:00","productId":"ret-pen","amount":null')"
+expect 200 "$(member_save "$token" '"type":"application","date":"2020-01-02","time":"08:00","productId":"bpc-pen","amount":null')"
+expect 200 "$(member_save "$token" '"type":"weight","date":"2020-01-02","amount":75.8,"bf511":{"bodyFat":22.4}')"
+admin_weight="$(read_json "$temp/response" 'echo $d["id"];')"
+revision="$(read_json "$temp/response" 'foreach($d["journal"]["entries"] as $w) if($w["id"]===$d["id"]) echo $w["savedAt"];')"
+expect 409 "$(member_save "$token" "\"id\":\"$admin_weight\",\"savedAt\":\"0\",\"type\":\"weight\",\"date\":\"2020-01-02\",\"amount\":70")"
+expect 200 "$(member_save "$token" "\"id\":\"$admin_weight\",\"savedAt\":\"$revision\",\"type\":\"weight\",\"date\":\"2020-01-02\",\"bf511\":{\"visceralFatLevel\":7}")"
+read_json "$temp/response" 'if(!array_filter($d["journal"]["entries"], fn($w)=>$w["id"]===$d["id"] && $w["amount"]===75.8
+    && $w["bf511"]===["bodyFat"=>22.4,"visceralFatLevel"=>7])) exit(1);'
+expect 200 "$(send "$admin" "$token" "{\"action\":\"weightMonitor\",\"target\":$member_id,\"on\":true}")"
+expect 403 "$(member_save "$token" '"type":"weight","date":"2020-01-03","amount":75.7,"bf511":{"bodyFat":22.1}')"
+expect 200 "$(member_save "$token" '"type":"weight","date":"2020-01-03","amount":75.7')"
+get "$member" api.php > "$temp/recorded"
+read_json "$temp/recorded" "if (!in_array('$note_id',array_column(\$d['accounts'][0]['entries'],'id'),true)) exit(1);"
 expect 403 "$(send "$admin" bad "{\"action\":\"removeUser\",\"target\":$member_id,\"confirmation\":\"cimember\"}")"
 expect 403 "$(send "$admin" "$token" "{\"action\":\"removeUser\",\"target\":$admin_id,\"confirmation\":\"ciadmin\"}")"
 expect 422 "$(send "$admin" "$token" "{\"action\":\"removeUser\",\"target\":$member_id,\"confirmation\":\"ciadmin\"}")"

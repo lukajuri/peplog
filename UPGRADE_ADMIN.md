@@ -29,6 +29,8 @@ Keep your private `config.php` and your existing cron command. Reload Peplog wit
 
 Sign in as an administrator and open **Admin → Users**. Select a user and click **View journal**. You can browse the calendar, observations, applications, recorded measurements and weekly or monthly reports. The top of each page names the account being viewed. Click **Back to Admin** to return to the user list.
 
+For an installation that already has these controls, use the [journal entry update](UPGRADE_ADMIN_JOURNAL.md) to add entries from the same view.
+
 ## Deactivate or reactivate a user
 
 Select the user and click **Deactivate user** to block sign-in, end existing sessions, and pause automatic reports. Their entries, measurements, PIN and saved reports are kept. Administrators can still open the journal. Click **Reactivate user** to restore access with the same PIN and resume reporting. Reports that became due during deactivation can be processed after reactivation.
