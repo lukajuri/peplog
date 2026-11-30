@@ -1,0 +1,1 @@
+ALTER TABLE `pl_users` ADD COLUMN `is_active` TINYINT NOT NULL DEFAULT 1;

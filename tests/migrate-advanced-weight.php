@@ -6,7 +6,7 @@ require PEPLOG_PRIVATE . '/src/core.php';
 
 $db = database();
 $usersBefore = $db->query('SELECT * FROM pl_users ORDER BY id')->fetchAll();
-if (count($usersBefore) !== 2 || isset($usersBefore[0]['advanced_weight_monitor'])) {
+if (count($usersBefore) !== 2 || isset($usersBefore[0]['advanced_weight_monitor']) || isset($usersBefore[0]['is_active'])) {
     throw new RuntimeException('Expected two users in the original installation schema.');
 }
 $fixture = ['date' => '2020-01-01', 'type' => 'weight', 'amount' => 78.4, 'note' => 'Prior weigh-in'];
@@ -16,13 +16,18 @@ $entriesBefore = $db->query('SELECT * FROM pl_entries ORDER BY id')->fetchAll();
 
 $migration = file_get_contents(PEPLOG_PRIVATE . '/migrations/001_advanced_weight_monitor.sql');
 $db->exec($migration);
+$migration = file_get_contents(PEPLOG_PRIVATE . '/migrations/002_user_activation.sql');
+$db->exec($migration);
 
 $usersAfter = $db->query('SELECT * FROM pl_users ORDER BY id')->fetchAll();
 foreach ($usersAfter as &$user) {
     if ((int)$user['advanced_weight_monitor'] !== 0) {
         throw new RuntimeException('Advanced monitoring must default to off.');
     }
-    unset($user['advanced_weight_monitor']);
+    if ((int)$user['is_active'] !== 1) {
+        throw new RuntimeException('Existing users must remain active after the upgrade.');
+    }
+    unset($user['advanced_weight_monitor'], $user['is_active']);
 }
 unset($user);
 if ($usersAfter !== $usersBefore || $db->query('SELECT * FROM pl_entries ORDER BY id')->fetchAll() !== $entriesBefore) {

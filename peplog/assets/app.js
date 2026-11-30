@@ -32,13 +32,15 @@ const token=document.querySelector('#journal-auth').dataset.token;
 let pendingWrite=Promise.resolve();
 const state = {
   user:'', lang:'en', page:'calendar', selected:'', month:'',
-  adminSection:'users', catalogUser:'', catalogRoute:'pen', entry:null, weightMetric:'weight',
+  adminSection:'users', catalogUser:'', catalogRoute:'pen', review:null, entry:null, weightMetric:'weight',
   reportOffsets:{ weekly:0, monthly:0 }
 };
 
 const q = (selector, root=document)=>root.querySelector(selector);
 const dialog = q('#dialog');
 const account = ()=>accounts[state.user];
+const journalAccount = ()=>state.review??account();
+const reportKey = (kind, end)=>journalAccount().id+':'+kind+':'+end;
 const t = text=>dictionary[state.lang]?.[text]??text;
 const message = (text, values)=>t(text).replace(/\{(\w+)\}/g,(_,key)=>values[key]);
 const h = value=>String(value ?? '').replace(/[&<>"']/g, char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -52,7 +54,7 @@ const shortDate = date=>formatDay(date,{month:'short',day:'numeric'});
 const englishDate = date=>date.split('-').reverse().join('/');
 const calendarName = product=>productName(product).replace(/\s+\([^)]*\)$/, '');
 
-function localClock(timeZone=account().prefs.timeZone, timestamp=new Date()) {
+function localClock(timeZone=journalAccount().prefs.timeZone, timestamp=new Date()) {
   const format = new Intl.DateTimeFormat('en-CA',{
     timeZone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23'
   });
@@ -97,9 +99,18 @@ const pageInfo = {
   weight:['Weight monitoring','weight','Weight'], advancedWeight:['Advanced Weight Monitoring','chart','Weight'],
   admin:['Admin','shield']
 };
-const pagePermissions={admin:'admin',weight:'weightMonitor',advancedWeight:'advancedWeightMonitor'};
-const canOpenPage=page=>!pagePermissions[page]||account()[pagePermissions[page]];
-const weightMode=()=>account().advancedWeightMonitor?'advanced':account().weightMonitor?'standard':'';
+function canOpenPage(page) {
+  if (page==='admin') return account().admin;
+  if (page==='settings') return !state.review;
+  if (page==='weight') return weightMode()==='standard';
+  if (page==='advancedWeight') return weightMode()==='advanced';
+  return Object.hasOwn(pageInfo,page);
+}
+function weightMode() {
+  const owner=journalAccount();
+  if (owner.advancedWeightMonitor||state.review?.hasBodyComposition) return 'advanced';
+  return owner.weightMonitor||state.review?.hasWeight?'standard':'';
+}
 const weightLabel=()=>weightMode()==='advanced'?'Adv. log weight':'Log weight';
 const button = (text, action, {glyph='', variant='', attrs=''}={})=>
   `<button type="button" class="button ${variant ? 'button-'+variant : ''}" data-action="${action}" ${attrs}>${glyph?icon(glyph):''}${label(text)}</button>`;
@@ -152,7 +163,11 @@ function renderMain() {
     settings:()=>pageHeader('Settings','')+renderPreferences(), weight:renderWeightMonitoring,
     advancedWeight:renderAdvancedWeightMonitoring, admin:renderAdmin
   };
-  q('#content').innerHTML=views[state.page]();
+  const context=state.review?`<aside class="journal-review">
+    <strong>${h(message('Viewing {username} · Read only',{username:state.review.username}))}</strong>
+    ${button('Back to Admin','page',{attrs:'data-value="admin"'})}
+  </aside>`:'';
+  q('#content').innerHTML=context+views[state.page]();
 }
 function setDate(date, focus=false) {
   state.selected=date;
@@ -162,11 +177,22 @@ function setDate(date, focus=false) {
 }
 function gotoPage(page) {
   if (!canOpenPage(page)) return;
+  if (page==='admin'&&state.review) {
+    state.review=null;
+    reportCache.clear();
+    resetJournalPosition();
+  }
   state.page=page;
   render();
   q('#content').focus({preventScroll:true});
   window.scrollTo(0,0);
   if (page==='weekly'||page==='monthly') refreshReport();
+}
+function resetJournalPosition(date=today()) {
+  state.selected=date;
+  state.month=state.selected.slice(0,7);
+  state.weightMetric='weight';
+  state.reportOffsets={weekly:0,monthly:0};
 }
 function selectDateForEntry() {
   const current=today();
@@ -174,6 +200,7 @@ function selectDateForEntry() {
 }
 
 function logWeightButton(options={}) {
+  if (state.review) return '';
   const mode=weightMode();
   return mode?button(weightLabel(),mode==='advanced'?'log-bf511':'weight',options):'';
 }
@@ -186,7 +213,7 @@ function renderCalendar() {
   const end = shiftDate(changeMonth(state.month,1)+'-01',-1);
   const cells = Math.ceil((offset+Number(end.slice(-2)))/7)*7;
   const index = new Map();
-  for (const entry of account().entries) {
+  for (const entry of journalAccount().entries) {
     if (entry.type==='weight'&&!showWeight) continue;
     if (!index.has(entry.date)) index.set(entry.date, []);
     index.get(entry.date).push(entry);
@@ -208,8 +235,9 @@ function renderCalendar() {
   }).join('');
   const legend = Object.entries(typeLabel).filter(([kind])=>kind!=='weight'||showWeight)
     .map(([kind,text])=>`<span class="legend-item ${kind}">${icon(kind)}${label(text)}</span>`).join('');
-  return pageHeader('Calendar',t(showWeight?'See your observations, applications and weight by date.':'See your observations and applications by date.'),
-    button('Voice note','voice',{glyph:'microphone'})+button('New entry','new',{glyph:'plus',variant:'primary'}))+
+  const description=state.review?'':t(showWeight?'See your observations, applications and weight by date.':'See your observations and applications by date.');
+  const actions=state.review?'':button('Voice note','voice',{glyph:'microphone'})+button('New entry','new',{glyph:'plus',variant:'primary'});
+  return pageHeader('Calendar',description,actions)+
     `<div class="calendar-layout"><section class="card calendar-card" aria-label="${label('Calendar')}">
       <div class="cal-top"><h2 class="cal-title">${h(formatDay(start,{month:'long',year:'numeric'}))}</h2>
         <div class="cal-nav">${iconButton('Previous month','prev','prev')}${button('Today','today')}${iconButton('Next month','next','next')}</div></div>
@@ -233,20 +261,25 @@ function renderRecord(entry) {
     title=productName(entry.snapshot);
     const calculated=entry.calculatedMg==null?'':` · ${entry.route==='nasal'?'≈ ':''}${num(entry.calculatedMg,{maximumFractionDigits:6})} mg`;
     caption=(entry.time||t('Time not recorded'))+' · '+t(routes[entry.route])+' · '+amountText(entry)+calculated+(caption?'\n'+caption:'');
+    if (state.review&&entry.route==='nasal'&&entry.mass!=null&&entry.volume!=null) {
+      caption+='\n'+t('Label concentration')+' · '+num(entry.mass)+' mg / '+num(entry.volume)+' mL';
+    }
   } else if (entry.type==='weight') {
-    caption=amountText(entry);
+    const details=state.review?Object.entries(bf511Metrics).flatMap(([key,metric])=>
+      entry.bf511?.[key]==null?[]:[t(metric.label)+' · '+bf511Value(entry.bf511[key],metric)]):[];
+    caption=[amountText(entry),...details,state.review?caption:''].filter(Boolean).join('\n');
   }
   return `<article class="record"><span class="tile-icon ${entry.type}">${icon(entry.type)}</span>
     <div><div class="record-title">${h(title)}</div><p>${h(caption)}</p></div>
-    ${iconButton('Edit entry','edit','edit',`data-value="${entry.id}"`)}</article>`;
+    ${state.review?'':iconButton('Edit entry','edit','edit',`data-value="${h(entry.id)}"`)}</article>`;
 }
 function renderDay() {
   const date=state.selected;
   const current=today();
   const showWeight=!!weightMode();
-  const entries=account().entries.filter(entry=>entry.date===date&&(entry.type!=='weight'||showWeight))
+  const entries=journalAccount().entries.filter(entry=>entry.date===date&&(entry.type!=='weight'||showWeight))
     .sort((a,b)=>(a.time??'').localeCompare(b.time??''));
-  const addable=date<=current;
+  const addable=!state.review&&date<=current;
   let detail=entries.length?entries.map(renderRecord).join(''):`<p class="empty small">${label('No entries for this day.')}</p>`;
   return `<section class="card day-panel" aria-label="${label('Selected day')}"><div class="day-panel-head"><div>
     <span>${label(date===current?'Today':'Selected day')}</span><h2>${h(formatDay(date,{weekday:'long',month:'short',day:'numeric'}))}</h2></div>
@@ -256,7 +289,7 @@ function renderDay() {
   </section>`;
 }
 function renderReminder() {
-  if (!weightMode()||!account().prefs.weigh) return '';
+  if (state.review||!weightMode()||!account().prefs.weigh) return '';
   const current=today();
   const last=account().entries.filter(entry=>entry.type==='weight'&&entry.date<=current).sort((a,b)=>b.date.localeCompare(a.date))[0];
   if (last && ageInDays(last.date,current)<6) return '';
@@ -271,13 +304,13 @@ function renderReminder() {
 
 
 function weightEntries() {
-  return account().entries.filter(entry=>entry.type==='weight').sort((a,b)=>a.date.localeCompare(b.date));
+  return journalAccount().entries.filter(entry=>entry.type==='weight').sort((a,b)=>a.date.localeCompare(b.date));
 }
 function renderWeightMonitoring() {
   const measurements=weightEntries();
   const heading=pageHeader('Weight monitoring','',logWeightButton({glyph:'plus',variant:'primary',attrs:'data-today="true"'}));
   if (measurements.length===0) {
-    return heading+`<section class="card panel"><p class="muted">${label('Log a weight to start your chart.')}</p></section>`;
+    return heading+`<section class="card panel"><p class="muted">${label(state.review?'No weight measurements were recorded.':'Log a weight to start your chart.')}</p></section>`;
   }
   const first=measurements[0];
   const last=measurements.at(-1);
@@ -306,7 +339,7 @@ function renderAdvancedWeightMonitoring() {
   const measurements=weightEntries();
   const heading=pageHeader('Advanced Weight Monitoring','',logWeightButton({glyph:'plus',variant:'primary',attrs:'data-today="true"'}));
   if (!measurements.length) {
-    return heading+`<section class="card panel"><p class="muted">${label('Log a weight to start your chart.')}</p></section>`;
+    return heading+`<section class="card panel"><p class="muted">${label(state.review?'No weight measurements were recorded.':'Log a weight to start your chart.')}</p></section>`;
   }
   const metrics=Object.entries(bf511Metrics);
   const metric=bf511Metrics[state.weightMetric];
@@ -316,7 +349,7 @@ function renderAdvancedWeightMonitoring() {
     <th scope="row"><time datetime="${h(entry.date)}">${h(formatDay(entry.date,{year:'numeric',month:'short',day:'numeric'}))}</time></th>
     <td>${h(amountText(entry))}</td>${metrics.map(([key,details])=>
       `<td>${entry.bf511?.[key]==null?'–':h(bf511Value(entry.bf511[key],details))}</td>`).join('')}
-    <td>${iconButton('Edit entry','edit-bf511','edit',`data-value="${h(entry.id)}"`)}</td>
+    ${state.review?'':`<td>${iconButton('Edit entry','edit-bf511','edit',`data-value="${h(entry.id)}"`)}</td>`}
   </tr>`).join('');
   return heading+`<section class="card panel weight-panel">
     ${tabs([['weight','Weight'],...metrics.map(([name,details])=>[name,details.label])],state.weightMetric,'weight-metric')}
@@ -325,7 +358,7 @@ function renderAdvancedWeightMonitoring() {
     <div class="composition-table" role="region" aria-labelledby="composition-history-title" tabindex="0">
       <table class="catalog"><thead><tr><th scope="col">${label('Date')}</th><th scope="col">${label('Weight')}</th>
         ${metrics.map(([,details])=>`<th scope="col">${label(details.label)}</th>`).join('')}
-        <th scope="col"><span class="sr-only">${label('Edit entry')}</span></th>
+        ${state.review?'':`<th scope="col"><span class="sr-only">${label('Edit entry')}</span></th>`}
       </tr></thead><tbody>${rows}</tbody></table>
     </div>
   </section>`;
@@ -379,11 +412,11 @@ function reportCaption(range) {
 }
 function reportData(kind) {
   const range=reportRange(kind,state.reportOffsets[kind]);
-  const stored=reportCache.get(kind+':'+range.to)?.data;
+  const stored=reportCache.get(reportKey(kind,range.to))?.data;
   if (stored) return {range,days:stored.days_logged,totalDays:stored.days_total,
     notes:stored.notes,weights:stored.weights.map(row=>({...row,type:'weight',amount:row.kg})),
     applications:stored.applications.map(row=>({...row,snapshot:{name:row.product}}))};
-  const entries=account().entries.filter(entry=>entry.date>=range.from&&entry.date<=range.to)
+  const entries=journalAccount().entries.filter(entry=>entry.date>=range.from&&entry.date<=range.to)
     .sort((a,b)=>a.date.localeCompare(b.date)||(a.time??'').localeCompare(b.time??''));
   return {
     range, days:new Set(entries.map(entry=>entry.date)).size, totalDays:ageInDays(range.from,range.to)+1,
@@ -458,8 +491,11 @@ function renderReportAI(stored) {
 
 function renderReport(kind) {
   const data=reportData(kind);
-  const stored=reportCache.get(kind+':'+data.range.to);
+  const stored=reportCache.get(reportKey(kind,data.range.to));
   const schedule=kind==='weekly'?'Every Sunday at 23:59':'Last day of each month at 23:59';
+  const delivery=stored?.mailState==='sent'?'Email sent'
+    :stored?.mailState==='uncertain'?'Email delivery could not be confirmed.'
+    :journalAccount().active?'Scheduled for delivery':'Paused while the account is deactivated.';
   return pageHeader(pageInfo[kind][0],reportCaption(data.range),button('Email preview','email',{glyph:'mail'}))+
     `<div class="report-layout"><section class="card panel"><div class="report-head">
       <h2>${label('Period overview')}</h2>
@@ -476,8 +512,8 @@ function renderReport(kind) {
       <dl class="delivery-list"><dt>${label('Recipient')}</dt><dd>${h(reportRecipient)}</dd>
         <dt>${label('Schedule')}</dt><dd>${label(schedule)}</dd>
         <dt>${label('Scheduled cutoff')}</dt><dd>${h(shortDate(data.range.to))} · ${REPORT_CUTOFF}</dd>
-        <dt>${label('Your time zone')}</dt><dd>${h(account().prefs.timeZone)}</dd></dl>
-      <p class="muted small">${label(stored?.mailState==='sent'?'Email sent':stored?.mailState==='uncertain'?'Email delivery could not be confirmed.':'Scheduled for delivery')}</p>
+        <dt>${label(state.review?'Time zone':'Your time zone')}</dt><dd>${h(journalAccount().prefs.timeZone)}</dd></dl>
+      <p class="muted small">${label(delivery)}</p>
     </section></div>
     <section class="card panel analysis-panel"><h2>${label('AI analysis')}</h2>
       <div class="analysis-copy">${renderReportAI(stored)||
@@ -524,16 +560,23 @@ function productTable(user) {
 }
 function renderAdminUsers(methodTabs) {
   const selected=accounts[state.catalogUser];
+  const otherUser=selected.id!==account().id;
   const users=Object.values(accounts).map(user=>`<button type="button" class="user-choice" data-action="admin-user"
     data-value="${h(user.username)}" aria-pressed="${selected===user}"><span class="avatar" aria-hidden="true">${h(user.display.charAt(0).toUpperCase())}</span>
-    <span class="user-title"><strong>${h(user.display)}</strong><small>@${h(user.username)}</small></span></button>`).join('');
+    <span class="user-title"><strong>${h(user.display)}</strong><small>@${h(user.username)}${user.active?'':' · '+label('Deactivated')}</small></span></button>`).join('');
   return `<div class="admin-layout">
     <section class="card panel admin-users" aria-labelledby="admin-users-title">
       <h2 id="admin-users-title">${label('Users')}</h2><div class="user-list">${users}</div>
     </section>
     <section class="card panel">
-      <div class="admin-panel-head"><div><h2>${h(selected.display)}</h2><p class="muted small">${label(selected.admin?'Administrator':'User')}</p></div>
-        ${button('Set PIN','set-pin',{glyph:'lock'})}</div>
+      <div class="admin-panel-head"><div><h2>${h(selected.display)}</h2><p class="muted small">${label(selected.admin?'Administrator':'User')}${selected.active?'':' · '+label('Deactivated')}</p></div>
+        <div class="row-actions">
+          ${otherUser?button('View journal','view-journal',{glyph:'calendar',variant:'primary'}):''}
+          ${button('Set PIN','set-pin',{glyph:'lock'})}
+          ${otherUser?button(selected.active?'Deactivate user':'Reactivate user','user-status'):''}
+          ${otherUser?button('Remove user','remove-user',{variant:'danger'}):''}
+        </div>
+      </div>
       <div class="weight-access">
         <label class="checkbox-row"><input type="checkbox" data-weight-monitor="${selected.id}" ${selected.weightMonitor?'checked':''}>
           <span>${label('Enable weight monitoring')}</span></label>
@@ -599,6 +642,7 @@ function checkedEntryDate(form) {
   return date;
 }
 function openEntry(type='application', existing=null, note='') {
+  if (state.review) return;
   const enabledMethods=methodsFor(availableProducts(),existing?.route);
   const mode=type==='application'&&enabledMethods.length===0?'note':type;
   const current=localClock();
@@ -735,6 +779,7 @@ async function saveEntry(form) {
   notify('Entry saved');
 }
 function openWeight(existing=null, useToday=false) {
+  if (state.review) return;
   const mode=weightMode();
   if (!mode) return;
   const current=localClock().date;
@@ -877,6 +922,7 @@ async function saveWeight(form) {
   notify('Weigh-in saved');
 }
 function openVoice() {
+  if (state.review) return;
   showDialog('Voice note',t('Record, upload audio, or paste dictated text. Review the transcript before saving.'),`<form id="voice-form" class="form-stack">
     <div class="row-actions">
       ${button('Start recording','record-voice',{glyph:'microphone'})}
@@ -958,13 +1004,13 @@ async function startCapture() {
 function showEmail() {
   const kind=state.page;
   const data=reportData(kind);
-  const stored=reportCache.get(kind+':'+data.range.to);
+  const stored=reportCache.get(reportKey(kind,data.range.to));
   const subject=kind==='weekly'?'Weekly journal summary':'Monthly journal summary';
   showDialog('Email preview',t('Preview of the message for this account.'),`<div class="form-stack">
     <dl class="delivery-list">
       <dt>${label('Recipient')}</dt><dd>${h(reportRecipient)}</dd>
       <dt>${label('Subject')}</dt><dd>${label(subject)} ${h(state.lang==='en'?englishDate(data.range.to):data.range.to)}</dd>
-      <dt>${label('Account holder')}</dt><dd>${h(account().display)}</dd>
+      <dt>${label('Account holder')}</dt><dd>${h(journalAccount().display)}</dd>
     </dl>
     ${reportAnalysis(data).map(line=>`<p>${h(line)}</p>`).join('')}
     ${reportBf511(stored?.data?.bf511)}
@@ -977,6 +1023,7 @@ function openPrivacy(firstVisit=false) {
   privacyAcknowledgementPending=firstVisit;
   showDialog('Privacy notice','',`<div class="form-stack privacy-copy">
     <p>${label('The journal stores your entries for logging observations and monitoring health and progress.')}</p>
+    <p>${label('Administrators can view your journal entries, measurements and reports.')}</p>
     <p>${h(message('OpenAI can process voice recordings and entries for transcription and analysis. Weekly and monthly summaries for each account are emailed to {recipient} for progress review.',{recipient:reportRecipient}))}</p>
     <div class="dialog-foot">${button('Continue to journal','close',{variant:'primary'})}</div>
   </div>`);
@@ -1024,6 +1071,67 @@ function openSetPin() {
     <p class="error" role="alert" hidden></p>
     ${formFooter('Save PIN')}
   </form>`);
+}
+async function openUserJournal(control) {
+  if (!account().admin||state.page!=='admin') return;
+  const user=accounts[state.catalogUser];
+  control.disabled=true;
+  try {
+    const {journal}=await request('adminJournal',{target:user.id});
+    if (dialog.open||!control.isConnected||accounts[state.catalogUser]?.id!==journal.id) return;
+    const measurements=journal.entries.filter(entry=>entry.type==='weight');
+    state.review={...journal,hasWeight:measurements.length>0,
+      hasBodyComposition:measurements.some(entry=>Object.keys(bf511Metrics).some(key=>entry.bf511?.[key]!=null))};
+    resetJournalPosition(journal.entries.at(-1)?.date??today());
+    gotoPage('calendar');
+  } finally {
+    control.disabled=false;
+  }
+}
+function openRemoveUser() {
+  if (!account().admin||state.page!=='admin') return;
+  const user=accounts[state.catalogUser];
+  if (user.id===account().id) return;
+  showDialog('Remove user',user.username,`<form id="remove-user-form" class="form-stack" method="post" data-target="${h(user.id)}">
+    <p>${label('This permanently deletes the account, its journal entries, measurements and saved reports.')}</p>
+    ${field('Type the username to confirm',`<input name="confirmation" required maxlength="24" autocomplete="off" autocapitalize="none" spellcheck="false" autofocus>`)}
+    <p class="error" role="alert" hidden></p>
+    <div class="dialog-foot">
+      ${button('Cancel','close')}
+      <button class="button button-danger" type="submit">${label('Remove user')}</button>
+    </div>
+  </form>`);
+}
+function openUserStatus() {
+  if (!account().admin||state.page!=='admin') return;
+  const user=accounts[state.catalogUser];
+  if (user.id===account().id) return;
+  const title=user.active?'Deactivate user':'Reactivate user';
+  const description=user.active?'This blocks sign-in and pauses scheduled reports. The account and its records are kept.'
+    :'This restores sign-in and resumes scheduled reports.';
+  showDialog(title,user.username,`<form id="user-status-form" class="form-stack" method="post"
+    data-target="${h(user.id)}" data-active="${!user.active}">
+    <p>${label(description)}</p>
+    <p class="error" role="alert" hidden></p>
+    ${formFooter(title)}
+  </form>`);
+}
+async function saveUserStatus(form) {
+  const active=form.dataset.active==='true';
+  await write('setUserActive',{target:Number(form.dataset.target),active});
+  closeDialog();
+  renderMain();
+  q('[data-action="user-status"]')?.focus({preventScroll:true});
+  notify(active?'User reactivated':'User deactivated');
+}
+async function saveUserRemoval(form) {
+  await write('removeUser',{target:Number(form.dataset.target),confirmation:form.elements.confirmation.value});
+  closeDialog();
+  if (state.page==='admin') {
+    renderMain();
+    q('.user-choice[aria-pressed="true"]')?.focus({preventScroll:true});
+  }
+  notify('User removed');
 }
 function openChangePin() {
   showDialog('Change PIN','',`<form id="change-pin-form" method="post" class="form-stack">
@@ -1166,6 +1274,9 @@ const actions={
   privacy:()=>openPrivacy(),
   'admin-section':control=>changeAdminSelection(control,'adminSection'),
   'admin-user':control=>changeAdminSelection(control,'catalogUser'),
+  'view-journal':openUserJournal,
+  'user-status':openUserStatus,
+  'remove-user':openRemoveUser,
   'catalog-route':control=>changeAdminSelection(control,'catalogRoute'),
   'entry-type':control=>{state.entry.type=control.dataset.value;renderEntryDetail();q(`[data-action="entry-type"][aria-pressed="true"]`)?.focus();},
   'entry-route':control=>{
@@ -1278,6 +1389,8 @@ const forms={
     openEntry('note',null,form.elements.transcript.value);
   },
   'add-user-form':saveUser,
+  'user-status-form':saveUserStatus,
+  'remove-user-form':saveUserRemoval,
   'set-pin-form':savePin,
   'change-pin-form':saveOwnPin,
   'product-form':saveProduct,
@@ -1355,11 +1468,16 @@ function write(action,fields) {
 async function refreshReport() {
   const kind=state.page;
   const range=reportRange(kind,state.reportOffsets[kind]);
+  const review=state.review;
+  const key=reportKey(kind,range.to);
   try {
-    const result=await request('report',{kind,end:range.to});
-    reportCache.set(kind+':'+range.to,result.report);
+    const result=await request('report',{kind,end:range.to,...(review?{target:review.id}:{})});
+    if (review!==state.review) return;
+    reportCache.set(key,result.report);
     if (state.page===kind&&reportRange(kind,state.reportOffsets[kind]).to===range.to&&!dialog.open) renderMain();
-  } catch (error) { showError(error); }
+  } catch (error) {
+    if (review===state.review) showError(error);
+  }
 }
 async function start() {
   try {
@@ -1375,8 +1493,7 @@ async function start() {
     reportRecipient=data.reportRecipient;
     bf511Metrics=data.bf511Metrics??{};
     applyServerState(data);
-    state.selected=today();
-    state.month=state.selected.slice(0,7);
+    resetJournalPosition();
     render();
     if (!account().privacyNoticeSeen) openPrivacy(true);
     updateClock();
@@ -1387,15 +1504,20 @@ async function start() {
 // Refresh a displayed period at its cutoff, including tabs kept open overnight.
 function updateClock() {
   let displayedClock=localClock();
+  let ownerId=journalAccount().id;
   setInterval(()=>{
     const clock=localClock();
     if (dialog.open) return;
+    if (ownerId!==journalAccount().id) {
+      ownerId=journalAccount().id;
+      displayedClock=clock;
+    }
     if (state.page==='weekly'||state.page==='monthly') {
       const kind=state.page;
       const cutoff=reportRange(kind,0,clock).to;
       const changed=cutoff!==reportRange(kind,0,displayedClock).to;
       if (changed) renderMain();
-      if (changed||!reportCache.get(kind+':'+reportRange(kind,state.reportOffsets[kind],clock).to)?.analysis) refreshReport();
+      if (changed||!reportCache.get(reportKey(kind,reportRange(kind,state.reportOffsets[kind],clock).to))?.analysis) refreshReport();
     } else if (state.page==='calendar'&&clock.date!==displayedClock.date) {
       if (state.selected===displayedClock.date) setDate(clock.date);
       else renderMain();

@@ -33,6 +33,7 @@ function publicUser(array $user, array $grants): array
         'id' => (int)$user['id'],
         'username' => $user['username'], 'display' => $user['username'],
         'admin' => (bool)$user['is_admin'],
+        'active' => (bool)$user['is_active'],
         'weightMonitor' => !$advanced && (bool)$user['weight_monitor'],
         'advancedWeightMonitor' => $advanced,
         'privacyNoticeSeen' => !empty($user['privacy_notice_seen']),
@@ -84,6 +85,20 @@ function recordedMilligrams(array $entry): ?float
     return ($entry['unit'] ?? '') === 'mg' ? (float)$amount : null;
 }
 
+function journalEntries(PDO $db, int $userId, bool $includeComposition): array
+{
+    $records = entries($db, $userId);
+    foreach ($records as &$entry) {
+        if (($entry['type'] ?? '') === 'application') {
+            $entry['calculatedMg'] = recordedMilligrams($entry);
+        }
+        if (!$includeComposition) {
+            unset($entry['bf511']);
+        }
+    }
+    return $records;
+}
+
 function hydrate(PDO $db, array $user, bool $withLanguages = false): array
 {
     $id = (int)$user['id'];
@@ -104,17 +119,7 @@ function hydrate(PDO $db, array $user, bool $withLanguages = false): array
         : [publicUser($user, $grants[$id] ?? [])];
     foreach ($records as &$record) {
         if ($record['id'] === $id) {
-            $record['entries'] = entries($db, $id);
-            foreach ($record['entries'] as &$entry) {
-                if (($entry['type'] ?? '') === 'application') $entry['calculatedMg'] = recordedMilligrams($entry);
-            }
-            unset($entry);
-            if (!$record['advancedWeightMonitor']) {
-                foreach ($record['entries'] as &$entry) {
-                    unset($entry['bf511']);
-                }
-                unset($entry);
-            }
+            $record['entries'] = journalEntries($db, $id, $record['advancedWeightMonitor']);
         }
     }
     unset($record);
@@ -287,11 +292,86 @@ function savePreferences(PDO $db, array $user, array $input): void
         [$locale, $timeZone, $theme, !empty($input['weigh']) ? 1 : 0, $user['id']]);
 }
 
-function adminAction(PDO $db, array $actor, string $action, array $input): void
+function requireAdmin(array $actor): void
 {
     if (!$actor['is_admin']) {
         throw new RequestProblem(403, 'Access denied.');
     }
+}
+
+function adminTargetId(mixed $value): int
+{
+    if (!is_int($value) || $value <= 0) {
+        throw new RequestProblem(422, 'Invalid request.');
+    }
+    return $value;
+}
+
+function adminJournalOwner(PDO $db, array $actor, mixed $target): array
+{
+    requireAdmin($actor);
+    $owner = query($db, 'SELECT * FROM pl_users WHERE id=?', [adminTargetId($target)])->fetch();
+    if (!$owner) {
+        throw new RequestProblem(404, 'User not found.');
+    }
+    return $owner;
+}
+
+function manageUserAccount(PDO $db, array $actor, string $action, array $input): void
+{
+    requireAdmin($actor);
+    $actorId = (int)$actor['id'];
+    $targetId = adminTargetId($input['target'] ?? null);
+    $removing = $action === 'removeUser';
+    if ($targetId === $actorId) {
+        throw new RequestProblem(403, $removing ? 'You cannot remove your own account.' : 'You cannot deactivate your own account.');
+    }
+    $confirmation = $removing ? textValue($input, 'confirmation', 24) : null;
+    $enabled = $input['active'] ?? null;
+    if (!$removing && !is_bool($enabled)) {
+        throw new RequestProblem(422, 'Invalid request.');
+    }
+
+    // Take the same lock as the worker so it cannot send a user's report during this change.
+    $lock = @fopen(PEPLOG_PRIVATE . '/report-job.lock', 'c');
+    if (!$lock) {
+        throw new RuntimeException('Could not open the report worker lock.');
+    }
+    try {
+        if (!flock($lock, LOCK_EX | LOCK_NB)) {
+            throw new RequestProblem(409, 'Peplog is busy. Try again shortly.');
+        }
+        inTransaction($db, function () use ($db, $actor, $actorId, $targetId, $removing, $confirmation, $enabled): void {
+            $users = array_column(query($db, 'SELECT id,username,is_admin,is_active,auth_version
+                FROM pl_users WHERE id IN (?,?) ORDER BY id FOR UPDATE', [$actorId, $targetId])->fetchAll(), null, 'id');
+            $active = $users[$actorId] ?? null;
+            if (!$active || !$active['is_admin'] || !$active['is_active']
+                || (int)$active['auth_version'] !== (int)$actor['auth_version']) {
+                throw new RequestProblem(403, 'Access denied.');
+            }
+            $target = $users[$targetId] ?? null;
+            if (!$target) {
+                throw new RequestProblem(404, 'User not found.');
+            }
+            if ($removing) {
+                if ($confirmation !== $target['username']) {
+                    throw new RequestProblem(422, 'Type the exact username to confirm.');
+                }
+                // Foreign keys remove this user's entries, reports and product grants together.
+                query($db, 'DELETE FROM pl_users WHERE id=?', [$targetId]);
+            } elseif ((bool)$target['is_active'] !== $enabled) {
+                query($db, 'UPDATE pl_users SET is_active=?,auth_version=auth_version+1 WHERE id=?',
+                    [$enabled ? 1 : 0, $targetId]);
+            }
+        });
+    } finally {
+        fclose($lock);
+    }
+}
+
+function adminAction(PDO $db, array $actor, string $action, array $input): void
+{
+    requireAdmin($actor);
     if ($action === 'addUser') {
         $selected = $input['products'] ?? [];
         if (!is_array($selected) || count($selected) > 300 || array_filter($selected, fn($id) => !is_string($id))) {

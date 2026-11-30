@@ -65,8 +65,19 @@ try {
         case 'addProduct':
             adminAction($db, $user, $action, $input);
             break;
+        case 'removeUser':
+        case 'setUserActive':
+            manageUserAccount($db, $user, $action, $input);
+            break;
+        case 'adminJournal':
+            $owner = adminJournalOwner($db, $user, $input['target'] ?? null);
+            $journal = publicUser($owner, []) + ['entries' => journalEntries($db, (int)$owner['id'], true)];
+            $_SESSION['activity'] = time();
+            echo encode(['journal' => $journal]);
+            exit;
         case 'report':
-            echo encode(['report' => savedReport($db, $user, textValue($input, 'kind', 10), textValue($input, 'end', 10))]);
+            $owner = array_key_exists('target', $input) ? adminJournalOwner($db, $user, $input['target']) : $user;
+            echo encode(['report' => savedReport($db, $owner, textValue($input, 'kind', 10), textValue($input, 'end', 10))]);
             exit;
         default:
             throw new RequestProblem(400, 'Invalid request.');

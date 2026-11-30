@@ -206,6 +206,7 @@ main { max-width: 1510px; margin: 0 auto; padding: 34px clamp(18px, 3vw, 42px) 4
   display: grid; grid-template-columns: 33px minmax(0, 1fr) 33px; gap: 9px; align-items: start;
   border: 1px solid var(--faint); background: var(--subtle); border-radius: 11px; padding: 10px 9px;
 }
+.journal-review ~ .calendar-layout .record { grid-template-columns: 33px minmax(0, 1fr); }
 .tile-icon { display: grid; place-items: center; align-self: start; width: 33px; height: 33px; border-radius: 8px; color: var(--blue); background: var(--blue-pale); }
 .tile-icon.note { color: var(--teal-strong); background: var(--teal-pale); }
 .tile-icon.weight { color: var(--plum); background: var(--plum-pale); }
@@ -283,9 +284,15 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .user-title strong { font-size: .93rem; }
 .user-title small { color: var(--muted); font-size: .8rem; }
 .admin-panel-head {
-  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px;
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px;
 }
 .admin-panel-head h2 { overflow-wrap: anywhere; }
+.admin-panel-head .button { white-space: normal; }
+.journal-review {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  border: 1px solid var(--line); border-radius: 12px; margin-bottom: 18px; padding: 10px 14px;
+  background: var(--blue-pale); overflow-wrap: anywhere;
+}
 .user-products { padding-top: 15px; border-top: 1px solid var(--faint); }
 .user-products > p { margin-top: 4px; }
 .admin-catalog { max-width: 1050px; }
@@ -355,6 +362,7 @@ dialog::backdrop { background: var(--scrim); }
 .dialog-body { padding: 0 22px 20px; }
 .dialog-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px; padding-top: 8px; }
 .dialog-foot .button-danger { margin-right: auto; }
+.dialog-foot .button-danger[type='submit'] { margin-right: 0; }
 dialog .tabs { margin: 0; }
 .product-fields { display: grid; gap: 12px; }
 .route-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }

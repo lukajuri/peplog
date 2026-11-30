@@ -12,6 +12,7 @@ mkdir "$temp/www"
 cp -R "$here/peplog" "$temp/www/peplog"
 cp -R "$here/peplog-private" "$temp/peplog-private"
 sed -i '/^    advanced_weight_monitor TINYINT NOT NULL DEFAULT 0,$/d' "$temp/peplog-private/schema.sql"
+sed -i '/^    is_active TINYINT NOT NULL DEFAULT 1,$/d' "$temp/peplog-private/schema.sql"
 php "$here/tests/fixture.php" > "$temp/peplog-private/config.php"
 PEPLOG_TEST_HTTP=1 php -S 127.0.0.1:18085 -t "$temp/www" > "$temp/server.log" 2>&1 &
 pid="$!"
@@ -69,6 +70,7 @@ token="$(main_token "$temp/home")"
 get "$admin" api.php > "$temp/state"
 read_json "$temp/state" 'if(count($d["locales"])!==10 || count($d["products"])!==17 || count($d["accounts"])!==2) exit(1);'
 member_id="$(read_json "$temp/state" 'foreach($d["accounts"] as $u) if($u["username"]==="cimember") echo $u["id"];')"
+admin_id="$(read_json "$temp/state" 'foreach($d["accounts"] as $u) if($u["username"]==="ciadmin") echo $u["id"];')"
 monitoring_modes() {
     read_json "$temp/response" "foreach(\$d['state']['accounts'] as \$u) if(\$u['username']==='cimember')
         exit(\$u['weightMonitor']===$1 && \$u['advancedWeightMonitor']===$2 ? 0 : 1); exit(1);"
@@ -90,6 +92,10 @@ read_json "$temp/state" 'if(!$d["accounts"][0]["privacyNoticeSeen"]) exit(1);'
 get "$admin" api.php > "$temp/admin-state"
 read_json "$temp/admin-state" 'foreach($d["accounts"] as $u) if($u["username"]==="ciadmin" && $u["privacyNoticeSeen"]) exit(1);'
 expect 403 "$(send "$member" "$member_token" "{\"action\":\"weightMonitor\",\"target\":$member_id,\"on\":false}")"
+expect 403 "$(send "$member" "$member_token" "{\"action\":\"adminJournal\",\"target\":$admin_id}")"
+expect 403 "$(send "$member" "$member_token" "{\"action\":\"report\",\"target\":$admin_id,\"kind\":\"weekly\",\"end\":\"2027-02-28\"}")"
+expect 403 "$(send "$member" "$member_token" "{\"action\":\"removeUser\",\"target\":$admin_id,\"confirmation\":\"ciadmin\"}")"
+expect 403 "$(send "$member" "$member_token" "{\"action\":\"setUserActive\",\"target\":$admin_id,\"active\":false}")"
 expect 404 "$(send "$member" "$member_token" "{\"action\":\"saveEntry\",\"id\":\"$id\",\"type\":\"note\",\"date\":\"2020-01-01\",\"note\":\"Fixture\"}")"
 expect 422 "$(send "$member" "$member_token" '{"action":"saveEntry","type":"application","date":"2020-01-01","time":"08:00","productId":"ret-pen","amount":null}')"
 expect 200 "$(send "$member" "$member_token" '{"action":"saveEntry","type":"application","date":"2020-01-01","time":"08:00","productId":"bpc-pen","amount":null}')"
@@ -117,6 +123,11 @@ expect 200 "$(send "$admin" "$token" "{\"action\":\"advancedWeightMonitor\",\"ta
 monitoring_modes false true
 expect 200 "$(send "$admin" "$token" "{\"action\":\"advancedWeightMonitor\",\"target\":$member_id,\"on\":false}")"
 monitoring_modes false false
+expect 200 "$(send "$admin" "$token" "{\"action\":\"adminJournal\",\"target\":$member_id}")"
+read_json "$temp/response" '$u=$d["journal"]; $w=array_values(array_filter($u["entries"], fn($e) => $e["type"]==="weight"))[0];
+    if($u["username"]!=="cimember" || $u["advancedWeightMonitor"] || isset($u["pin_hash"])
+        || count($u["entries"])!==2 || $w["type"]!=="weight" || $w["bf511"]["skeletalMuscle"]!==34.7) exit(1);'
+expect 404 "$(send "$admin" "$token" "{\"action\":\"saveEntry\",\"target\":$member_id,\"id\":\"$weight_id\",\"type\":\"note\",\"date\":\"2020-01-01\",\"note\":\"Cannot edit another user’s journal\"}")"
 expect 403 "$(send "$member" "$member_token" '{"action":"saveEntry","type":"weight","date":"2020-01-01","amount":75.45}')"
 expect 200 "$(send "$admin" "$token" "{\"action\":\"advancedWeightMonitor\",\"target\":$member_id,\"on\":true}")"
 monitoring_modes false true
@@ -152,4 +163,59 @@ expect 200 "$(send "$admin" "$token" "{\"action\":\"setPin\",\"target\":$member_
 expect 401 "$(curl -sS -b "$member" -o "$temp/response" -w '%{http_code}' "$base""api.php")"
 php "$temp/peplog-private/bin/reports.php" --check
 php "$here/tests/periods.php" "$temp/peplog-private"
+expect 200 "$(send "$admin" "$token" '{"action":"report","kind":"weekly","end":"2027-02-28"}')"
+read_json "$temp/response" 'if($d["report"]!==null) exit(1);'
+expect 200 "$(send "$admin" "$token" "{\"action\":\"report\",\"target\":$member_id,\"kind\":\"weekly\",\"end\":\"2027-02-28\"}")"
+read_json "$temp/response" 'if($d["report"]["data"]["weight_count"]!==2) exit(1);'
+php -r '
+    define("PEPLOG_PRIVATE", $argv[1]);
+    require PEPLOG_PRIVATE . "/src/core.php";
+    $db = database();
+    $db->exec("DELETE FROM pl_login_limits");
+    query($db, "UPDATE pl_users SET created_at=? WHERE id=?", ["2099-01-01 00:00:00", $argv[2]]);
+    query($db, "UPDATE pl_reports SET ai_text=? WHERE user_id=? AND kind=?", ["Fixture summary.", $argv[3], "weekly"]);
+' "$temp/peplog-private" "$admin_id" "$member_id"
+login "$member" cimember 68120539 "$temp/patient"
+get "$member" api.php > "$temp/active-state"
+login "$other_session" cimember 68120539 "$temp/other-session"
+expect 403 "$(send "$admin" "$token" "{\"action\":\"setUserActive\",\"target\":$admin_id,\"active\":false}")"
+expect 200 "$(send "$admin" "$token" "{\"action\":\"setUserActive\",\"target\":$member_id,\"active\":false}")"
+expect 401 "$(curl -sS -b "$member" -o "$temp/response" -w '%{http_code}' "$base""api.php")"
+get "$member" '' > "$temp/patient"
+expect 401 "$(curl -sS -b "$member" --data-urlencode "csrf=$(form_token "$temp/patient")" \
+    --data-urlencode 'username=cimember' --data-urlencode 'pin=68120539' -o "$temp/response" -w '%{http_code}' "$base")"
+expect 200 "$(send "$admin" "$token" "{\"action\":\"adminJournal\",\"target\":$member_id}")"
+read_json "$temp/response" '$before=json_decode(file_get_contents(dirname($argv[1])."/active-state"),true);
+    if($d["journal"]["active"] || $d["journal"]["entries"]!==$before["accounts"][0]["entries"]) exit(1);'
+php "$temp/peplog-private/bin/reports.php"
+php -r '
+    define("PEPLOG_PRIVATE", $argv[1]);
+    require PEPLOG_PRIVATE . "/src/core.php";
+    $reports = query(database(), "SELECT ai_attempts,mail_attempts,mail_state FROM pl_reports WHERE user_id=?", [$argv[2]])->fetchAll();
+    if (count($reports) !== 2 || array_filter($reports, fn($r) => $r["ai_attempts"] || $r["mail_attempts"] || $r["mail_state"] !== "pending")) {
+        throw new RuntimeException("The report worker did not pause a deactivated account.");
+    }
+' "$temp/peplog-private" "$member_id"
+expect 200 "$(send "$admin" "$token" "{\"action\":\"setUserActive\",\"target\":$member_id,\"active\":true}")"
+expect 401 "$(curl -sS -b "$other_session" -o "$temp/response" -w '%{http_code}' "$base""api.php")"
+login "$member" cimember 68120539 "$temp/patient"
+get "$member" api.php > "$temp/reactivated"
+read_json "$temp/reactivated" '$before=json_decode(file_get_contents(dirname($argv[1])."/active-state"),true);
+    if($d["accounts"]!==$before["accounts"]) exit(1);'
+expect 403 "$(send "$admin" bad "{\"action\":\"removeUser\",\"target\":$member_id,\"confirmation\":\"cimember\"}")"
+expect 403 "$(send "$admin" "$token" "{\"action\":\"removeUser\",\"target\":$admin_id,\"confirmation\":\"ciadmin\"}")"
+expect 422 "$(send "$admin" "$token" "{\"action\":\"removeUser\",\"target\":$member_id,\"confirmation\":\"ciadmin\"}")"
+expect 200 "$(send "$admin" "$token" "{\"action\":\"removeUser\",\"target\":$member_id,\"confirmation\":\"cimember\"}")"
+read_json "$temp/response" '$u=$d["state"]["accounts"]; if(count($u)!==1 || $u[0]["username"]!=="ciadmin" || count($u[0]["entries"])!==2) exit(1);'
+expect 401 "$(curl -sS -b "$member" -o "$temp/response" -w '%{http_code}' "$base""api.php")"
+expect 404 "$(send "$admin" "$token" "{\"action\":\"adminJournal\",\"target\":$member_id}")"
+php -r '
+    define("PEPLOG_PRIVATE", $argv[1]);
+    require PEPLOG_PRIVATE . "/src/core.php";
+    foreach (["pl_entries", "pl_user_products", "pl_reports"] as $table) {
+        if (query(database(), "SELECT COUNT(*) FROM $table WHERE user_id=?", [$argv[2]])->fetchColumn()) {
+            throw new RuntimeException("Removed user still has records in " . $table);
+        }
+    }
+' "$temp/peplog-private" "$member_id"
 echo 'Peplog smoke checks passed.'

@@ -204,7 +204,7 @@ function activeUser(PDO $db, bool $touch = true): ?array
         return null;
     }
     $row = query($db, 'SELECT * FROM pl_users WHERE id=?', [$_SESSION['user_id']])->fetch();
-    if (!$row || (int)$_SESSION['auth_version'] !== (int)$row['auth_version']) {
+    if (!$row || !$row['is_active'] || (int)$_SESSION['auth_version'] !== (int)$row['auth_version']) {
         unset($_SESSION['user_id'], $_SESSION['auth_version'], $_SESSION['activity']);
         return null;
     }
@@ -219,10 +219,10 @@ function signInUser(PDO $db, string $name, string $pin): void
     $name = strtolower(trim($name));
     $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
     loginLimit($db, $ip, $name);
-    $user = query($db, 'SELECT id,pin_hash,auth_version FROM pl_users WHERE username=?', [$name])->fetch();
+    $user = query($db, 'SELECT id,pin_hash,auth_version,is_active FROM pl_users WHERE username=?', [$name])->fetch();
     $dummy = '$2y$10$uD9tk19hTlsEEwZO.iibQO8AL7KG7NLu9p7UkZZWzE0hLA043wX5S';
     $valid = password_verify($pin, $user['pin_hash'] ?? $dummy);
-    if (!$valid || !$user) {
+    if (!$valid || !$user || !$user['is_active']) {
         throw new RequestProblem(401, 'Check your username and PIN.');
     }
     session_regenerate_id(true);

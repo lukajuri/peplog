@@ -3,6 +3,7 @@ CREATE TABLE IF NOT EXISTS pl_users (
     username VARCHAR(24) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL UNIQUE,
     pin_hash VARCHAR(255) NOT NULL,
     is_admin TINYINT NOT NULL DEFAULT 0,
+    is_active TINYINT NOT NULL DEFAULT 1,
     locale VARCHAR(12) NOT NULL DEFAULT 'en',
     timezone VARCHAR(64) NOT NULL DEFAULT 'Europe/Ljubljana',
     theme VARCHAR(8) NOT NULL DEFAULT 'light',
