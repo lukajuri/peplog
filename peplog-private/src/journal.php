@@ -252,6 +252,15 @@ function saveJournalEntry(PDO $db, array $user, array $input, bool $onBehalf = f
         $weightDate = null;
         if ($type === 'application') {
             $data += applicationData($db, $userId, $input, $existing ? decode($existing['payload']) : null);
+        } elseif ($type === 'note') {
+            $time = array_key_exists('time', $input) ? textValue($input, 'time', 5)
+                : ($existing ? decode($existing['payload'])['time'] ?? null : null);
+            if ($time !== null && !preg_match('/\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z/', $time)) {
+                throw new RequestProblem(422, 'Choose a valid time.');
+            }
+            if ($time !== null) {
+                $data['time'] = $time;
+            }
         } elseif ($type === 'weight') {
             $weightDate = $date;
             $sameDay = query($db, 'SELECT id,payload,updated_at FROM pl_entries WHERE user_id=? AND weight_date=?', [$userId, $date])->fetch();

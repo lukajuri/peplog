@@ -168,6 +168,29 @@ function reportBody(array $data, string $analysis, string $username): string
         . ($references ? "\n" . implode("\n\n", $references) . "\n" : '');
 }
 
+function previousReportsForAnalysis(PDO $db, array $job): array
+{
+    $previous = query($db, 'SELECT period_start,period_end,payload,ai_text FROM pl_reports
+        WHERE user_id=? AND kind=? AND period_end<? AND ai_text IS NOT NULL
+        ORDER BY period_end DESC LIMIT 2', [$job['user_id'], $job['kind'], $job['period_start']])->fetchAll();
+    return array_map(static function (array $row): array {
+        $snapshot = decode($row['payload']);
+        [$analysis] = reportAnalysisDetails($row['ai_text']);
+        $weights = $snapshot['weights'] ?? [];
+        return [
+            'from' => $row['period_start'], 'to' => $row['period_end'],
+            'days_logged' => $snapshot['days_logged'] ?? null,
+            'days_total' => $snapshot['days_total'] ?? null,
+            'application_count' => $snapshot['application_count'] ?? null,
+            'note_count' => $snapshot['note_count'] ?? null,
+            'first_weight' => $weights[0] ?? null,
+            'last_weight' => $weights ? $weights[array_key_last($weights)] : null,
+            'bf511' => $snapshot['bf511'] ?? [],
+            'analysis' => mb_substr($analysis, 0, 6000),
+        ];
+    }, $previous);
+}
+
 function processAnalysis(PDO $db, array $job): void
 {
     $report = decode($job['payload']);
@@ -190,7 +213,7 @@ function processAnalysis(PDO $db, array $job): void
                 }
             }
             unset($application);
-            $analysis = analyzeReport($input, $report['locale']);
+            $analysis = analyzeReport($input, $report['locale'], previousReportsForAnalysis($db, $job));
         }
         query($db, 'UPDATE pl_reports SET ai_text=?,next_ai_at=NULL WHERE id=?', [$analysis, $job['id']]);
     } catch (Throwable $error) {

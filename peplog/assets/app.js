@@ -269,6 +269,8 @@ function renderRecord(entry) {
     if (state.review&&entry.route==='nasal'&&entry.mass!=null&&entry.volume!=null) {
       caption+='\n'+t('Label concentration')+' · '+num(entry.mass)+' mg / '+num(entry.volume)+' mL';
     }
+  } else if (entry.type==='note') {
+    caption=(entry.time||t('Time not recorded'))+'\n'+caption;
   } else if (entry.type==='weight') {
     const details=state.review?Object.entries(bf511Metrics).flatMap(([key,metric])=>
       entry.bf511?.[key]==null?[]:[t(metric.label)+' · '+bf511Value(entry.bf511[key],metric)]):[];
@@ -467,7 +469,7 @@ function reportAnalysis(data) {
 function reportNotes(data) {
   if (!data.notes.length) return `<p class="muted small">${label('No observations were logged in this period.')}</p>`;
   return `<ul class="list-clean">${data.notes.map(note=>`<li class="week-note">
-    <time datetime="${note.date}">${h(shortDate(note.date))}</time><p>${h(note.note)}</p></li>`).join('')}</ul>`;
+    <time datetime="${h(note.date+(note.time?'T'+note.time:''))}">${h(shortDate(note.date))} · ${h(note.time||t('Time not recorded'))}</time><p>${h(note.note)}</p></li>`).join('')}</ul>`;
 }
 function reportBf511(composition) {
   const metrics=Object.entries(bf511Metrics).filter(([name])=>composition?.[name]?.readings?.length);
@@ -672,13 +674,13 @@ function openEntry(type='application', existing=null, note='') {
   const mode=type==='application'&&enabledMethods.length===0?'note':type;
   const current=localClock();
   const date=existing?.date??(mode==='application'&&!state.review?current.date:selectDateForEntry());
-  const time=existing?.time??current.time;
+  const time=existing?(existing.time??''):(mode==='note'&&date!==current.date?'':current.time);
   state.entry={ type:mode, route:existing?.route??enabledMethods[0]?.[0], productId:existing?.productId??'', existing };
   const textarea=`<textarea name="note" rows="3" maxlength="2000" placeholder="${label('Add an observation in your own words')}">${h(existing?.note??note)}</textarea>`;
   showDialog(existing?'Edit entry':'New entry',journalEntryCaption(),`<form id="entry-form" class="form-stack">
     <div class="form-grid">
       ${dateField(date,current.date)}
-      <div id="entry-time">${field('Time',`<input type="time" name="time" value="${time}" required>`)}</div>
+      ${field('Time',`<input type="time" name="time" value="${h(time)}">`)}
     </div>
     <div id="entry-detail"></div>
     ${field('What did you notice?',textarea)}
@@ -709,8 +711,7 @@ function renderEntryDetail() {
     <div class="product-fields" id="product-fields"></div>`:'');
   q('#entry-form [name="note"]').required=entry.type==='note';
   const isApplication=entry.type==='application';
-  q('#entry-time').hidden=!isApplication;
-  q('#entry-time input').disabled=!isApplication;
+  q('#entry-form [name="time"]').required=isApplication||!entry.existing||!!entry.existing.time;
   if (isApplication) renderProductFields();
 }
 function amountSelect(title, values, display, previous, allowUnknown) {
@@ -784,13 +785,15 @@ async function saveEntry(form) {
   const formData=new FormData(form);
   const note=String(formData.get('note')??'').trim();
   const record={ id:entry.existing?.id??'', type:entry.type, date, note };
+  const time=String(formData.get('time')??'');
+  if (time) record.time=time;
   if (entry.type==='note'&&!note) throw new Error('Enter your observation.');
   if (entry.type==='application') {
     const raw=formData.get('amount');
     const amount=raw==='unknown'?null:positiveDecimal(raw==='other'?formData.get('custom'):raw);
     if (raw!=='unknown'&&amount==null) throw new Error('Enter a positive number.');
     if (['pen','nasal'].includes(entry.route)&&amount!=null&&!Number.isSafeInteger(amount)) throw new Error('Enter a whole number.');
-    Object.assign(record,{time:String(formData.get('time')),productId:entry.productId,amount,unit:formData.get('unit')});
+    Object.assign(record,{productId:entry.productId,amount,unit:formData.get('unit')});
     if (entry.route==='nasal') {
       const mass=positiveDecimal(formData.get('mass'));
       const volume=positiveDecimal(formData.get('volume'));
