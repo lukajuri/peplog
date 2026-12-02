@@ -81,7 +81,7 @@ function openAITextParts(array $response): array
     return $parts;
 }
 
-function analyzeReport(array $report, string $locale, array $previousReports): string
+function analyzeReport(array $report, string $locale, array $previousReports = []): string
 {
     try {
         $evidence = searchReportEvidence(reportEvidenceProducts($report['applications'] ?? []));
