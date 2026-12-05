@@ -23,6 +23,6 @@
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 <div class="toast" id="toast" role="status" hidden></div>
 <p id="startup-error" role="alert" hidden><?= esc(translate('The journal could not load. Please refresh.', $lang)) ?></p>
-<script src="assets/app.js" defer></script>
+<script src="assets/app.js?v=observation-time-2" defer></script>
 </body>
 </html>

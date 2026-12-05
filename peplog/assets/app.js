@@ -678,9 +678,9 @@ function openEntry(type='application', existing=null, note='') {
   state.entry={ type:mode, route:existing?.route??enabledMethods[0]?.[0], productId:existing?.productId??'', existing };
   const textarea=`<textarea name="note" rows="3" maxlength="2000" placeholder="${label('Add an observation in your own words')}">${h(existing?.note??note)}</textarea>`;
   showDialog(existing?'Edit entry':'New entry',journalEntryCaption(),`<form id="entry-form" class="form-stack">
-    <div class="form-grid">
+    <div id="entry-when" class="form-stack">
       ${dateField(date,current.date)}
-      ${field('Time',`<input type="time" name="time" value="${h(time)}">`)}
+      ${field('Time',`<input id="record-time" type="time" name="time" value="${h(time)}">`)}
     </div>
     <div id="entry-detail"></div>
     ${field('What did you notice?',textarea)}
@@ -711,6 +711,7 @@ function renderEntryDetail() {
     <div class="product-fields" id="product-fields"></div>`:'');
   q('#entry-form [name="note"]').required=entry.type==='note';
   const isApplication=entry.type==='application';
+  q('#entry-when').className=isApplication?'form-grid':'form-stack';
   q('#entry-form [name="time"]').required=isApplication||!entry.existing||!!entry.existing.time;
   if (isApplication) renderProductFields();
 }
