@@ -274,7 +274,7 @@ function renderRecord(entry) {
   } else if (entry.type==='weight') {
     const details=state.review?Object.entries(bf511Metrics).flatMap(([key,metric])=>
       entry.bf511?.[key]==null?[]:[t(metric.label)+' · '+bf511Value(entry.bf511[key],metric)]):[];
-    caption=[amountText(entry),...details,state.review?caption:''].filter(Boolean).join('\n');
+    caption=[entry.time||t('Time not recorded'),amountText(entry),...details,state.review?caption:''].filter(Boolean).join('\n');
   }
   return `<article class="record"><span class="tile-icon ${entry.type}">${icon(entry.type)}</span>
     <div><div class="record-title">${h(title)}</div><p>${h(caption)}</p></div>
@@ -774,16 +774,18 @@ function openWeight(existing=null, useToday=false) {
   if (state.review&&existing) return;
   const mode=weightEntryMode();
   if (!mode) return;
-  const current=localClock().date;
-  const date=existing?.date??(useToday?current:selectDateForEntry());
+  const current=localClock();
+  const date=existing?.date??(useToday?current.date:selectDateForEntry());
   const saved=existing??weightEntries().find(entry=>entry.date===date);
+  const time=saved?.time??(date===current.date?current.time:'');
   const advanced=mode==='advanced';
   state.entry={type:'weight',existing,advanced,saved,loadedDate:date};
   const amount=weightTenths(saved?.amount??latestWeight()?.amount??0);
   const separator=new Intl.NumberFormat(state.lang).formatToParts(0.1).find(part=>part.type==='decimal').value;
   const caption=[journalEntryCaption(),longDate(date)].filter(Boolean).join(' · ');
   showDialog(existing?'Edit entry':weightLabel(mode),caption,`<form id="weight-form" class="form-stack">
-    ${dateField(date,current)}
+    ${dateField(date,current.date)}
+    ${field('Time',`<input id="weight-time" type="time" name="time" value="${h(time)}" required>`) }
     ${state.review?`<p class="help" id="existing-weigh-in" ${saved?'':'hidden'}>${label('Saving will update the weigh-in already recorded for this date.')}</p>`:''}
     <fieldset class="weight-picker">
       <legend>${label('Weight (kg)')}</legend>
@@ -837,6 +839,8 @@ function loadWeighIn(form, date) {
   state.entry.saved=saved;
   const notice=q('#existing-weigh-in',form);
   if (notice) notice.hidden=!saved;
+  const current=localClock();
+  form.elements.time.value=saved?.time??(date===current.date?current.time:'');
   const weight=weightTenths(saved?.amount??latestWeight()?.amount??0);
   setWheel(q('[data-wheel="whole"]',form),Math.floor(weight/10));
   setWheel(q('[data-wheel="decimal"]',form),weight%10);
@@ -896,7 +900,9 @@ async function saveWeight(form) {
   const selected=kind=>Number(q(`[data-wheel="${kind}"]`,form).getAttribute('aria-valuenow'));
   const tenths=10*selected('whole')+selected('decimal');
   const saved=state.entry.saved;
-  const data={id:saved?.id??'',type:'weight',date};
+  const time=form.elements.time.value;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('Choose a valid time.');
+  const data={id:saved?.id??'',type:'weight',date,time};
   if (state.review&&saved) data.savedAt=saved.savedAt;
   // Send an amount only when it was entered or changed on the wheels.
   if (!saved||tenths!==weightTenths(saved.amount)) {

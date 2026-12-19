@@ -275,6 +275,13 @@ function saveJournalEntry(PDO $db, array $user, array $input, bool $onBehalf = f
             $existingId = $existingId !== '' ? $existingId : ($sameDay['id'] ?? '');
             $stored = $existing ?: $sameDay;
             $previous = $stored ? decode($stored['payload']) : [];
+            $time = array_key_exists('time', $input) ? textValue($input, 'time', 5) : ($previous['time'] ?? null);
+            if ($time !== null && !preg_match('/\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z/', $time)) {
+                throw new RequestProblem(422, 'Choose a valid time.');
+            }
+            if ($time !== null && $time !== '') {
+                $data['time'] = $time;
+            }
             $data['amount'] = !array_key_exists('amount', $input) && ($previous['type'] ?? null) === 'weight'
                 ? $previous['amount']
                 : round(positiveNumber($input['amount'] ?? null, 500.99), 2);
@@ -454,3 +461,4 @@ function adminAction(PDO $db, array $actor, string $action, array $input): void
             break;
     }
 }
+

@@ -30,7 +30,7 @@ function reportSnapshot(PDO $db, array $user, string $kind, DateTimeImmutable $e
     foreach ($listed as $entry) {
         $days[$entry['date']] = true;
         if ($entry['type'] === 'weight') {
-            $weights[] = ['date' => $entry['date'], 'kg' => $entry['amount']];
+            $weights[] = ['date' => $entry['date'], 'time' => $entry['time'] ?? null, 'kg' => $entry['amount']];
             if (!empty($user['advanced_weight_monitor'])) {
                 foreach (BF511_METRICS as $name => $metric) {
                     if (isset($entry['bf511'][$name])) {
