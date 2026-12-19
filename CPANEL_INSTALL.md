@@ -35,7 +35,7 @@ In File Manager, copy **peplog-private/config.example.php** to **peplog-private/
 | setup_key | A new random secret of at least 24 characters. A 32-character random password is suitable. Keep it private and use it in the setup form. |
 | initial_admin, initial_user | The supplied cPanel package includes the requested usernames. In the GitHub template, enter your usernames here before first setup. |
 | timezone | Europe/Ljubljana by default. Individual users can change their time zone in Settings. |
-| report_recipient | The supplied package includes the fixed report inbox. In a fresh GitHub copy, enter the single address to receive weekly and monthly reports. |
+| report_recipient | The supplied package includes the fixed report inbox. In a fresh GitHub copy, enter the single address to receive monthly reports. |
 | openai_api_key | Paste your OpenAI project API key into this private file. Leave the supplied model names unless you want to use a different compatible model. |
 | smtp host, port, encryption, user, password, from | For a cPanel mailbox, open **Email Accounts → Connect Devices** for the sending mailbox and copy its **Secure SSL/TLS** outgoing settings. Set **tls** for implicit TLS, normally port **465**, or **starttls** for a provider that specifies STARTTLS, normally port **587**. The SMTP user is usually the full sending address. The **from** address must be allowed by that account. |
 
@@ -61,7 +61,7 @@ The values are inside PHP single quotes. In a value, write a literal single quot
 ~~~
 
 3. Click **Add New Cron Job**. The PHP path shown is the EasyApache 4 convention for PHP 8.5. Where the host uses a different CLI path, use the PHP 8.5 path it provides. With cPanel Terminal access, run the same PHP/script command with **--check** to verify the database connection, tables and extensions without generating reports.
-4. The worker checks each account's time zone. Weekly processing becomes due **Sunday at 23:59** and monthly processing becomes due **on the last calendar day at 23:59**. Delivery follows analysis and can take longer if an API or mail retry is needed. The Delivery card shows current status. If delivery is marked unconfirmed, check the destination inbox and SMTP logs before requeuing that report.
+4. The worker checks each account's time zone. Monthly processing becomes due **on the last calendar day at 23:59**. Reports are always written in English, with a personalized advice section. Weekly reports are no longer generated or sent. Delivery follows analysis and can take longer if an API or mail retry is needed. The Delivery card shows current status. If delivery is marked unconfirmed, check the destination inbox and SMTP logs before requeuing that report.
 
 [cPanel Cron Jobs](https://docs.cpanel.net/cpanel/advanced/cron-jobs/) · [cPanel EasyApache PHP CLI path](https://support.cpanel.net/hc/en-us/articles/360050224413-How-to-run-PHP-commands-as-a-cPanel-user-via-Terminal)
 

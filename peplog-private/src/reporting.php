@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+const MONTHLY_REPORT_FORMAT = 'monthly-english-advice-1';
+
 function reportEnd(string $kind, DateTimeImmutable $day): DateTimeImmutable
 {
     return match ($kind) {
@@ -59,7 +61,7 @@ function reportSnapshot(PDO $db, array $user, string $kind, DateTimeImmutable $e
         ];
     }
     return [
-        'period' => $kind, 'from' => $from, 'to' => $to, 'time_zone' => $user['timezone'], 'locale' => $user['locale'],
+        'period' => $kind, 'from' => $from, 'to' => $to, 'time_zone' => $user['timezone'], 'locale' => 'en',
         'days_logged' => count($days), 'days_total' => $start->diff($end)->days + 1,
         'application_count' => count($applications), 'note_count' => count($notes), 'weight_count' => count($weights),
         'weights' => $weights, 'bf511' => $composition, 'applications' => $applications, 'notes' => $notes,
@@ -71,22 +73,22 @@ function queueReports(PDO $db, array $user, DateTimeImmutable $now): void
     $zone = tz($user['timezone']);
     $localNow = $now->setTimezone($zone);
     $created = (new DateTimeImmutable($user['created_at'], new DateTimeZone('UTC')))->setTimezone($zone);
-    foreach (['weekly', 'monthly'] as $kind) {
-        $last = query($db, 'SELECT MAX(period_end) FROM pl_reports WHERE user_id=? AND kind=?', [$user['id'], $kind])->fetchColumn();
-        $cursor = $last ? (new DateTimeImmutable($last, $zone))->modify('+1 day') : $created;
-        for ($i = 0; $i < 12; ++$i) {
-            $end = reportEnd($kind, $cursor);
-            if ($end > $localNow) {
-                break;
-            }
-            $cursor = $end->modify('+1 day');
-            if ($end < $created) {
-                continue;
-            }
-            $data = reportSnapshot($db, $user, $kind, $end);
-            query($db, 'INSERT IGNORE INTO pl_reports (user_id,kind,period_start,period_end,payload) VALUES (?,?,?,?,?)',
-                [$user['id'], $kind, $data['from'], $data['to'], encode($data)]);
+    // Weekly reports remain in storage but are no longer scheduled.
+    $kind = 'monthly';
+    $last = query($db, 'SELECT MAX(period_end) FROM pl_reports WHERE user_id=? AND kind=?', [$user['id'], $kind])->fetchColumn();
+    $cursor = $last ? (new DateTimeImmutable($last, $zone))->modify('+1 day') : $created;
+    for ($i = 0; $i < 12; ++$i) {
+        $end = reportEnd($kind, $cursor);
+        if ($end > $localNow) {
+            break;
         }
+        $cursor = $end->modify('+1 day');
+        if ($end < $created) {
+            continue;
+        }
+        $data = reportSnapshot($db, $user, $kind, $end);
+        query($db, 'INSERT IGNORE INTO pl_reports (user_id,kind,period_start,period_end,payload) VALUES (?,?,?,?,?)',
+            [$user['id'], $kind, $data['from'], $data['to'], encode($data)]);
     }
 }
 
@@ -143,7 +145,7 @@ function reportAnalysisDetails(?string $saved): array
 
 function reportBody(array $data, string $analysis, string $username): string
 {
-    $locale = $data['locale'];
+    $locale = 'en';
     $first = $data['weights'][0] ?? null;
     $last = $data['weights'] ? $data['weights'][count($data['weights']) - 1] : null;
     $facts = translate('{days} of {total} days had entries. Applications: {applications}. Observations: {notes}.', $locale, [
@@ -193,18 +195,18 @@ function previousReportsForAnalysis(PDO $db, array $job): array
 
 function processAnalysis(PDO $db, array $job): void
 {
+    if ($job['kind'] !== 'monthly') {
+        return;
+    }
     $report = decode($job['payload']);
+    $report['locale'] = 'en';
     try {
         if ($report['days_logged'] === 0) {
-            $analysis = translate('No entries were logged in this period.', $report['locale']);
+            $analysis = "No entries were logged in this period.\n\nAdvice for the user\nNo individualized advice can be drawn from an empty journal. Record applications and observations to support the next review.";
         } else {
             $input = $report;
-            $input['notes'] = array_slice($input['notes'], -100);
-            foreach ($input['notes'] as &$note) {
-                $note['note'] = mb_substr($note['note'], 0, 500);
-            }
-            unset($note);
-            $input['applications'] = array_slice($input['applications'], -200);
+            // Include the complete month's applications and observations.
+            // Retain original observation language in the input; the analysis is in English.
             foreach ($input['applications'] as &$application) {
                 if (($application['calculated_mg'] ?? null) !== null) {
                     $application['reported_amount'] = $application['calculated_mg'];
@@ -213,9 +215,10 @@ function processAnalysis(PDO $db, array $job): void
                 }
             }
             unset($application);
-            $analysis = analyzeReport($input, $report['locale'], previousReportsForAnalysis($db, $job));
+            $analysis = analyzeReport($input, 'en', previousReportsForAnalysis($db, $job));
         }
-        query($db, 'UPDATE pl_reports SET ai_text=?,next_ai_at=NULL WHERE id=?', [$analysis, $job['id']]);
+        $report['report_format'] = MONTHLY_REPORT_FORMAT;
+        query($db, 'UPDATE pl_reports SET payload=?,ai_text=?,next_ai_at=NULL WHERE id=?', [encode($report), $analysis, $job['id']]);
     } catch (Throwable $error) {
         keepPrivateLog('report analysis', $error);
         $wait = min(21600, 120 * 2 ** min(8, (int)$job['ai_attempts']));
@@ -224,11 +227,25 @@ function processAnalysis(PDO $db, array $job): void
     }
 }
 
+function reportSubject(string $kind, string $end): string
+{
+    return reportTitle($kind) . ' ' . reportDate($end, 'en');
+}
+
 function processMail(PDO $db, array $job): void
 {
+    if ($job['kind'] !== 'monthly') {
+        return;
+    }
     $data = decode($job['payload']);
+    // Refresh an already analysed but unsent old-format monthly report before
+    // sending it. Leave sent and uncertain-delivery reports untouched.
+    if (($data['report_format'] ?? '') !== MONTHLY_REPORT_FORMAT) {
+        processAnalysis($db, $job);
+        return;
+    }
     try {
-        $title = translate(reportTitle($job['kind']), $data['locale']) . ' ' . reportDate($job['period_end'], $data['locale']);
+        $title = reportSubject($job['kind'], $job['period_end']);
         $body = reportBody($data, $job['ai_text'], $job['username']);
         $mailId = 'peplog-' . hash('sha256', config()['setup_key'] . ':' . $job['id']);
         smtpSend(config()['report_recipient'], $title, $body, $mailId, function () use ($db, $job): void {
@@ -254,6 +271,9 @@ function savedReport(PDO $db, array $user, string $kind, string $end): ?array
         return null;
     }
     [$analysis, $sources] = reportAnalysisDetails($report['ai_text']);
-    return ['data' => decode($report['payload']), 'analysis' => $analysis, 'analysisSources' => $sources,
+    $data = decode($report['payload']);
+    return ['data' => $data, 'analysis' => $analysis, 'analysisSources' => $sources,
+        'emailSubject' => reportSubject($kind, $end),
+        'emailBody' => $report['ai_text'] === null ? null : reportBody($data, $report['ai_text'], $user['username']),
         'mailState' => $report['mail_state'], 'sentAt' => $report['sent_at']];
 }
