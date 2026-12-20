@@ -31,14 +31,14 @@ $user['created_at'] = '2027-02-25 12:00:00';
 $before = new DateTimeImmutable('2027-02-28 23:58', $zone);
 $at = $before->modify('+1 minute');
 $fixtures = [
-    ['2027-02-10', 75.85, ['bodyFat' => 23.0]],
-    ['2027-02-25', 75.53, ['bodyFat' => 22.4, 'visceralFatLevel' => 8]],
-    ['2027-02-28', 75.31, ['bodyFat' => 21.8, 'skeletalMuscle' => 36.8, 'visceralFatLevel' => 7]],
+    ['2027-02-10', '07:15', 75.85, ['bodyFat' => 23.0]],
+    ['2027-02-25', '08:17', 75.53, ['bodyFat' => 22.4, 'visceralFatLevel' => 8]],
+    ['2027-02-28', '09:42', 75.31, ['bodyFat' => 21.8, 'skeletalMuscle' => 36.8, 'visceralFatLevel' => 7]],
 ];
-foreach ($fixtures as [$date, $weight, $readings]) {
-    query($db, 'INSERT INTO pl_entries (id,user_id,entry_date,weight_date,payload) VALUES (?,?,?,?,?)',
-        [bin2hex(random_bytes(12)), $user['id'], $date, $date,
-            encode(['date' => $date, 'type' => 'weight', 'amount' => $weight, 'note' => '', 'bf511' => $readings])]);
+foreach ($fixtures as [$date, $time, $weight, $readings]) {
+    query($db, 'INSERT INTO pl_entries (id,user_id,entry_date,entry_time,weight_date,payload) VALUES (?,?,?,?,?,?)',
+        [bin2hex(random_bytes(12)), $user['id'], $date, $time, $date,
+            encode(['date' => $date, 'time' => $time, 'type' => 'weight', 'amount' => $weight, 'note' => '', 'bf511' => $readings])]);
 }
 must($user['advanced_weight_monitor'] && !$user['weight_monitor'], 'Advanced reporting must work by itself');
 $legacyFlags = publicUser(array_replace($user, ['weight_monitor' => 1]), []);
@@ -47,25 +47,25 @@ queueReports($db, $user, $before);
 must((int)$db->query('SELECT COUNT(*) FROM pl_reports')->fetchColumn() === 0, 'Report created before cutoff');
 queueReports($db, $user, $at);
 queueReports($db, $user, $at);
-must((int)$db->query('SELECT COUNT(*) FROM pl_reports')->fetchColumn() === 2, 'Month-end Sunday must create one of each report');
-$week = savedReport($db, $user, 'weekly', '2027-02-28')['data'];
+must((int)$db->query("SELECT COUNT(*) FROM pl_reports WHERE kind='monthly'")->fetchColumn() === 1, 'Month-end should create one monthly report');
+must((int)$db->query("SELECT COUNT(*) FROM pl_reports WHERE kind='weekly'")->fetchColumn() === 0, 'Weekly reports must not be queued');
+must(savedReport($db, $user, 'weekly', '2027-02-28') === null, 'Weekly summaries must be disabled');
 $month = savedReport($db, $user, 'monthly', '2027-02-28')['data'];
-must(count($week['bf511']['bodyFat']['readings']) === 2, 'Weekly report contains a reading outside its period');
 must(count($month['bf511']['bodyFat']['readings']) === 3, 'Monthly report is missing a reading');
-must($week['bf511']['bodyFat']['change'] === -0.6, 'Wrong weekly body fat change');
 must($month['bf511']['bodyFat']['change'] === -1.2, 'Wrong monthly body fat change');
-must($week['bf511']['skeletalMuscle']['change'] === null, 'A single reading cannot have a change');
-$email = reportBody($week, 'Fixture analysis.', $user['username']);
-must(str_contains($email, '22/02/2027 – 28/02/2027'), 'English email dates must be day-first');
-must(str_contains($email, '25/02/2027 · 22.4%') && str_contains($email, 'Recorded change · -0.6 percentage points'), 'Weekly email missing readings and percentage-point change');
+must($month['bf511']['skeletalMuscle']['change'] === null, 'A single reading cannot have a change');
+must($month['weights'][1]['time'] === '08:17', 'Monthly report is missing the weight log time');
+$email = reportBody($month, 'Fixture analysis.', $user['username']);
+must(str_contains($email, '01/02/2027 – 28/02/2027'), 'English email dates must be day-first');
+must(str_contains($email, '25/02/2027 · 22.4%') && str_contains($email, 'Recorded change · -1.2 percentage points'), 'Monthly email missing readings and percentage-point change');
 must(str_contains($email, "Visceral fat level — 25/02/2027 · 8 | 28/02/2027 · 7\nRecorded change · -1\n"), 'Visceral fat must use levels');
 must(str_contains(reportBody($month, 'Fixture analysis.', $user['username']), '10/02/2027 · 23.0%'), 'Monthly email missing the earlier reading');
 $user['advanced_weight_monitor'] = 0;
-must(reportSnapshot($db, $user, 'weekly', $at)['bf511'] === [], 'A disabled user was included in the advanced report');
-unset($week['bf511']);
-must(!str_contains(reportBody($week, 'Fixture analysis.', $user['username']), 'Body composition readings'), 'Legacy reports should render without body composition data');
+must(reportSnapshot($db, $user, 'monthly', $at)['bf511'] === [], 'A disabled user was included in the advanced report');
+unset($month['bf511']);
+must(!str_contains(reportBody($month, 'Fixture analysis.', $user['username']), 'Body composition readings'), 'Legacy reports should render without body composition data');
 $other = query($db, 'SELECT * FROM pl_users WHERE username=?', ['ciadmin'])->fetch();
-must(savedReport($db, $other, 'weekly', '2027-02-28') === null, 'Another account can see this report');
+must(savedReport($db, $other, 'monthly', '2027-02-28') === null, 'Another account can see this report');
 foreach (array_keys(LOCALES) as $locale) {
     must($locale === 'en' || count(languages()[$locale]) >= 200, 'Missing language catalog: ' . $locale);
 }

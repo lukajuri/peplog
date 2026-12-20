@@ -94,13 +94,13 @@ read_json "$temp/admin-state" 'foreach($d["accounts"] as $u) if($u["username"]==
 expect 403 "$(send "$member" "$member_token" "{\"action\":\"weightMonitor\",\"target\":$member_id,\"on\":false}")"
 expect 403 "$(send "$member" "$member_token" "{\"action\":\"adminJournal\",\"target\":$admin_id}")"
 expect 403 "$(send "$member" "$member_token" "{\"action\":\"adminSaveEntry\",\"target\":$admin_id,\"type\":\"note\",\"date\":\"2020-01-01\",\"note\":\"Fixture\"}")"
-expect 403 "$(send "$member" "$member_token" "{\"action\":\"report\",\"target\":$admin_id,\"kind\":\"weekly\",\"end\":\"2027-02-28\"}")"
+expect 403 "$(send "$member" "$member_token" "{\"action\":\"report\",\"target\":$admin_id,\"kind\":\"monthly\",\"end\":\"2027-02-28\"}")"
 expect 403 "$(send "$member" "$member_token" "{\"action\":\"removeUser\",\"target\":$admin_id,\"confirmation\":\"ciadmin\"}")"
 expect 403 "$(send "$member" "$member_token" "{\"action\":\"setUserActive\",\"target\":$admin_id,\"active\":false}")"
 expect 404 "$(send "$member" "$member_token" "{\"action\":\"saveEntry\",\"id\":\"$id\",\"type\":\"note\",\"date\":\"2020-01-01\",\"note\":\"Fixture\"}")"
 expect 422 "$(send "$member" "$member_token" '{"action":"saveEntry","type":"application","date":"2020-01-01","time":"08:00","productId":"ret-pen","amount":null}')"
 expect 200 "$(send "$member" "$member_token" '{"action":"saveEntry","type":"application","date":"2020-01-01","time":"08:00","productId":"bpc-pen","amount":null}')"
-expect 200 "$(send "$member" "$member_token" '{"action":"saveEntry","type":"weight","date":"2020-01-01","amount":75.37}')"
+expect 200 "$(send "$member" "$member_token" '{"action":"saveEntry","type":"weight","date":"2020-01-01","time":"07:45","amount":75.37}')"
 weight_id="$(read_json "$temp/response" 'echo $d["id"];')"
 expect 403 "$(send "$member" "$member_token" "{\"action\":\"advancedWeightMonitor\",\"target\":$member_id,\"on\":true}")"
 expect 403 "$(send "$member" "$member_token" '{"action":"saveEntry","type":"weight","date":"2020-01-01","amount":75.37,"bf511":{"bodyFat":22.1}}')"
@@ -111,7 +111,7 @@ expect 422 "$(send "$member" "$member_token" '{"action":"saveEntry","type":"weig
 expect 422 "$(send "$member" "$member_token" '{"action":"saveEntry","type":"weight","date":"2020-01-01","amount":75.37,"bf511":{"bodyFat":22.15}}')"
 expect 200 "$(send "$member" "$member_token" "{\"action\":\"saveEntry\",\"id\":\"$weight_id\",\"type\":\"weight\",\"date\":\"2020-01-01\",\"bf511\":{\"bodyFat\":22.1,\"visceralFatLevel\":8}}")"
 test "$(read_json "$temp/response" 'echo $d["id"];')" = "$weight_id"
-read_json "$temp/response" 'foreach($d["state"]["accounts"][0]["entries"] as $w) if($w["type"]==="weight" && $w["amount"]!==75.37) exit(1);'
+read_json "$temp/response" 'foreach($d["state"]["accounts"][0]["entries"] as $w) if($w["type"]==="weight" && ($w["amount"]!==75.37 || $w["time"]!=="07:45")) exit(1);'
 expect 200 "$(send "$member" "$member_token" '{"action":"saveEntry","type":"weight","date":"2020-01-01","amount":75.41}')"
 read_json "$temp/response" '$u=$d["state"]["accounts"][0]; $w=array_values(array_filter($u["entries"],fn($e)=>$e["type"]==="weight"))[0]; if(count($u["entries"])!==2 || $u["weightMonitor"] || !$u["advancedWeightMonitor"] || $w["amount"]!==75.41 || $w["bf511"]!==["bodyFat"=>22.1,"visceralFatLevel"=>8]) exit(1);'
 expect 200 "$(send "$member" "$member_token" '{"action":"saveEntry","type":"weight","date":"2020-01-01","amount":75.41,"bf511":{"bodyFat":null,"skeletalMuscle":34.7}}')"
@@ -165,17 +165,17 @@ expect 200 "$(send "$admin" "$token" "{\"action\":\"setPin\",\"target\":$member_
 expect 401 "$(curl -sS -b "$member" -o "$temp/response" -w '%{http_code}' "$base""api.php")"
 php "$temp/peplog-private/bin/reports.php" --check
 php "$here/tests/periods.php" "$temp/peplog-private"
-expect 200 "$(send "$admin" "$token" '{"action":"report","kind":"weekly","end":"2027-02-28"}')"
+expect 200 "$(send "$admin" "$token" '{"action":"report","kind":"monthly","end":"2027-02-28"}')"
 read_json "$temp/response" 'if($d["report"]!==null) exit(1);'
-expect 200 "$(send "$admin" "$token" "{\"action\":\"report\",\"target\":$member_id,\"kind\":\"weekly\",\"end\":\"2027-02-28\"}")"
-read_json "$temp/response" 'if($d["report"]["data"]["weight_count"]!==2) exit(1);'
+expect 200 "$(send "$admin" "$token" "{\"action\":\"report\",\"target\":$member_id,\"kind\":\"monthly\",\"end\":\"2027-02-28\"}")"
+read_json "$temp/response" 'if($d["report"]["data"]["weight_count"]!==3) exit(1);'
 php -r '
     define("PEPLOG_PRIVATE", $argv[1]);
     require PEPLOG_PRIVATE . "/src/core.php";
     $db = database();
     $db->exec("DELETE FROM pl_login_limits");
     query($db, "UPDATE pl_users SET created_at=? WHERE id=?", ["2099-01-01 00:00:00", $argv[2]]);
-    query($db, "UPDATE pl_reports SET ai_text=? WHERE user_id=? AND kind=?", ["Fixture summary.", $argv[3], "weekly"]);
+    query($db, "UPDATE pl_reports SET ai_text=? WHERE user_id=? AND kind=?", ["Fixture summary.", $argv[3], "monthly"]);
 ' "$temp/peplog-private" "$admin_id" "$member_id"
 login "$member" cimember 68120539 "$temp/patient"
 get "$member" api.php > "$temp/active-state"
@@ -194,7 +194,7 @@ php -r '
     define("PEPLOG_PRIVATE", $argv[1]);
     require PEPLOG_PRIVATE . "/src/core.php";
     $reports = query(database(), "SELECT ai_attempts,mail_attempts,mail_state FROM pl_reports WHERE user_id=?", [$argv[2]])->fetchAll();
-    if (count($reports) !== 2 || array_filter($reports, fn($r) => $r["ai_attempts"] || $r["mail_attempts"] || $r["mail_state"] !== "pending")) {
+    if (count($reports) !== 1 || array_filter($reports, fn($r) => $r["ai_attempts"] || $r["mail_attempts"] || $r["mail_state"] !== "pending")) {
         throw new RuntimeException("The report worker did not pause a deactivated account.");
     }
 ' "$temp/peplog-private" "$member_id"
