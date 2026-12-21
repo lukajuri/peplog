@@ -20,3 +20,5 @@ Place **peplog/** under the secure domain’s document root and **peplog-private
 [Switch to English-only monthly reports](UPGRADE_MONTHLY_REPORTS.md)
 
 The public repository carries the generic configuration template. Your deployment configuration, service credentials and journal data belong on the server.
+
+[Infer nasal spray amounts from product labels](UPGRADE_NASAL_PRODUCT_DOSE.md)

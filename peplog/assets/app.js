@@ -718,11 +718,8 @@ function renderProductFields() {
   }
   if (entry.route==='nasal') {
     container.innerHTML=amountSelect('Recorded sprays',ints,displayCount,prev?.amount,false)+
-      `<div class="form-grid">${field('Total on label (mg)',decimalInput('mass',prev?.mass))}
-        ${field('Bottle volume (mL)',decimalInput('volume',prev?.volume))}</div>
-        <p class="help" id="concentration" aria-live="polite"></p>`+
-      '';
-    showConcentration();
+      `<p class="help" id="nasal-dose" aria-live="polite"></p>`;
+    showNasalDose(product);
     return;
   }
   container.innerHTML=`<div class="form-grid">
@@ -736,15 +733,19 @@ function positiveDecimal(raw) {
   const number=Number(text);
   return Number.isFinite(number)&&number>0?number:null;
 }
-function showConcentration() {
-  const output=q('#concentration');
+function nasalMassPerSpray(product) {
+  const match=/([0-9]+(?:[.,][0-9]+)?)\s*mg\s*\/\s*([0-9]+(?:[.,][0-9]+)?)\s*mL\b/i.exec(product?.label??'');
+  if (!match) return null;
+  const totalMg=Number(match[1].replace(',','.'));
+  const volume=Number(match[2].replace(',','.'));
+  return totalMg>0&&Math.abs(volume-10)<1e-9?totalMg/85:null;
+}
+function showNasalDose(product) {
+  const output=q('#nasal-dose');
   if (!output) return;
-  const form=q('#entry-form');
-  const mass=positiveDecimal(form.elements.mass.value);
-  const volume=positiveDecimal(form.elements.volume.value);
-  const ratio=mass/volume;
-  output.textContent=mass&&volume&&Number.isFinite(ratio)?
-    t('Label concentration')+' · '+num(ratio,{maximumSignificantDigits:5})+' mg/mL':'';
+  const mgPerSpray=nasalMassPerSpray(product);
+  output.textContent=mgPerSpray==null?'':
+    t('Approximate amount per spray')+' · ≈ '+num(mgPerSpray,{maximumFractionDigits:6})+' mg';
 }
 async function saveEntry(form) {
   const entry=state.entry;
@@ -761,12 +762,7 @@ async function saveEntry(form) {
     if (raw!=='unknown'&&amount==null) throw new Error('Enter a positive number.');
     if (['pen','nasal'].includes(entry.route)&&amount!=null&&!Number.isSafeInteger(amount)) throw new Error('Enter a whole number.');
     Object.assign(record,{productId:entry.productId,amount,unit:formData.get('unit')});
-    if (entry.route==='nasal') {
-      const mass=positiveDecimal(formData.get('mass'));
-      const volume=positiveDecimal(formData.get('volume'));
-      if (!mass||!volume||!Number.isFinite(mass/volume)) throw new Error('Enter a positive number.');
-      Object.assign(record,{mass,volume});
-    }
+
   }
   await saveInJournal(form,record,'Entry saved');
 }
@@ -1394,7 +1390,7 @@ document.addEventListener('change',async event=>{
   }
 });
 document.addEventListener('input',event=>{
-  if (['mass','volume'].includes(event.target.name)) showConcentration();
+
 });
 const forms={
   'confirm-journal-entry':confirmJournalEntry,

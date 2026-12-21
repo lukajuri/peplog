@@ -81,11 +81,20 @@ function recordedMilligrams(array $entry): ?float
         && isset($labels[$id]) && ($entry['snapshot']['label'] ?? '') === $labels[$id]) {
         return round((float)$amount * (float)$labels[$id] / 200, 6);
     }
-    $nasal = ['bpc-nas', 'ipa-nas', 'mel-nas', 'oxy-nas', 'pt-nas', 'sel-nas', 'sem-nas'];
-    if (($entry['route'] ?? '') === 'nasal' && ($entry['unit'] ?? '') === 'sprays'
-        && in_array($id, $nasal, true) && isset($entry['mass'], $entry['volume'])
-        && (float)$entry['mass'] > 0 && (float)$entry['volume'] === 10.0) {
-        return round((float)$amount * (float)$entry['mass'] / 85, 6);
+    if (($entry['route'] ?? '') === 'nasal' && ($entry['unit'] ?? '') === 'sprays') {
+        $label = (string)($entry['snapshot']['label'] ?? '');
+        if (preg_match('/\A\s*([0-9]+(?:[.,][0-9]+)?)\s*mg\s*\/\s*([0-9]+(?:[.,][0-9]+)?)\s*mL\s*\z/i', $label, $match)) {
+            $totalMg = (float)str_replace(',', '.', $match[1]);
+            $volume = (float)str_replace(',', '.', $match[2]);
+            if ($totalMg > 0 && abs($volume - 10.0) < 0.000001) {
+                return round((float)$amount * $totalMg / 85, 6);
+            }
+        }
+        // Keep calculating legacy entries that stored concentration manually.
+        if (isset($entry['mass'], $entry['volume']) && (float)$entry['mass'] > 0
+            && abs((float)$entry['volume'] - 10.0) < 0.000001) {
+            return round((float)$amount * (float)$entry['mass'] / 85, 6);
+        }
     }
     return ($entry['unit'] ?? '') === 'mg' ? (float)$amount : null;
 }
@@ -180,10 +189,6 @@ function applicationData(PDO $db, int $owner, array $input, ?array $existing): a
         throw new RequestProblem(422, 'Choose a value');
     }
     $data = ['time' => $time, 'productId' => $productId, 'snapshot' => $product, 'route' => $route, 'amount' => $amount, 'unit' => $unit];
-    if ($route === 'nasal') {
-        $data['mass'] = positiveNumber($input['mass'] ?? null);
-        $data['volume'] = positiveNumber($input['volume'] ?? null);
-    }
     return $data;
 }
 
